@@ -1,0 +1,379 @@
+
+#include <stdint.h>
+
+#include "console.h"
+#include "framebuffer.h"
+#include "font.h"
+
+/* Console cursor position */
+static uint32_t cursor_x = 0;
+static uint32_t cursor_y = 0;
+static uint8_t console_ready = 0;
+
+/* Terminal layout */
+static uint32_t console_x = 32;
+static uint32_t console_y = 112;
+
+static uint32_t console_width;
+static uint32_t console_height;
+
+/* Default text colour */
+static uint8_t text_red   = 220;
+static uint8_t text_green = 220;
+static uint8_t text_blue  = 220;
+
+/* Editable input-line state */
+static uint32_t input_rendered_length = 0;
+static uint32_t input_rendered_cursor = 0;
+
+/* Save CPU flags and disable interrupts */
+static inline uint32_t irq_save(void) {
+    uint32_t flags;
+
+    __asm__ volatile(
+        "pushfl\n"
+        "popl %0\n"
+        "cli"
+        : "=r"(flags)
+        :
+        : "memory"
+    );
+
+    return flags;
+}
+
+/* Restore the previous interrupt state */
+static inline void irq_restore(uint32_t flags) {
+    __asm__ volatile(
+        "pushl %0\n"
+        "popfl"
+        :
+        : "r"(flags)
+        : "memory", "cc"
+    );
+}
+
+/* Internal functions: caller must protect against preemption */
+
+static void console_scroll_unlocked(void)
+{
+    if (!console_ready)
+        return;
+
+    framebuffer_scroll_up(
+        console_x,
+        console_y,
+        console_width,
+        console_height,
+        FONT_HEIGHT
+    );
+
+    if (cursor_y >= FONT_HEIGHT)
+        cursor_y -= FONT_HEIGHT;
+    else
+        cursor_y = 0;
+}
+
+static void console_newline_unlocked(void)
+{
+    if (!console_ready)
+        return;
+
+    cursor_x = 0;
+    cursor_y += FONT_HEIGHT;
+
+    if (cursor_y + FONT_HEIGHT > console_height)
+        console_scroll_unlocked();
+}
+
+static void console_backspace_unlocked(void) {
+    if (!console_ready)
+        return;
+
+    /* Nothing to erase at the beginning of the terminal. */
+    if (cursor_x == 0 && cursor_y == 0)
+        return;
+
+    /* Move to the previous character on this line. */
+    if (cursor_x >= FONT_WIDTH) {
+        cursor_x -= FONT_WIDTH;
+    }
+    else {
+        /* Move to the end of the previous line. */
+        if (cursor_y < FONT_HEIGHT)
+            return;
+
+        cursor_y -= FONT_HEIGHT;
+        cursor_x = console_width - FONT_WIDTH;
+    }
+
+    /* Erase the character at the new cursor position. */
+    framebuffer_fill_rect(
+        console_x + cursor_x,
+        console_y + cursor_y,
+        FONT_WIDTH,
+        FONT_HEIGHT,
+        0, 0, 0
+    );
+}
+
+static void console_move_left_unlocked(void)
+{
+    if (!console_ready)
+        return;
+
+    if (cursor_x >= FONT_WIDTH) {
+        cursor_x -= FONT_WIDTH;
+    }
+    else if (cursor_y >= FONT_HEIGHT) {
+        cursor_y -= FONT_HEIGHT;
+        cursor_x = console_width - FONT_WIDTH;
+    }
+}
+
+static void console_move_right_unlocked(void)
+{
+    if (!console_ready)
+        return;
+
+    if (cursor_x + FONT_WIDTH > console_width)
+        console_newline_unlocked();
+
+    cursor_x += FONT_WIDTH;
+}
+
+static void console_putc_unlocked(char c)
+{
+    if (!console_ready)
+        return;
+
+    if (c == '\n') {
+        console_newline_unlocked();
+        return;
+    }
+
+    if (cursor_x + FONT_WIDTH > console_width)
+        console_newline_unlocked();
+
+    framebuffer_draw_char(
+        console_x + cursor_x,
+        console_y + cursor_y,
+        c,
+        text_red,
+        text_green,
+        text_blue
+    );
+
+    cursor_x += FONT_WIDTH;
+}
+
+static void console_write_unlocked(const char *text) {
+    if (text == 0)
+        return;
+
+    while (*text) {
+        console_putc_unlocked(*text);
+        text++;
+    }
+}
+
+void console_init(void) {
+    console_ready = 0;
+
+    if (framebuffer.address == 0)
+        return;
+
+    if (framebuffer.width <= console_x ||
+        framebuffer.height <= console_y)
+        return;
+
+    console_width = framebuffer.width - console_x;
+    console_height = framebuffer.height - console_y;
+
+    cursor_x = 0;
+    cursor_y = 0;
+
+    framebuffer_fill_rect(
+        console_x,
+        console_y,
+        console_width,
+        console_height,
+        0, 0, 0
+    );
+
+    console_ready = 1;
+}
+
+void console_newline(void) {
+    uint32_t flags = irq_save();
+
+    console_newline_unlocked();
+
+    irq_restore(flags);
+}
+
+void console_backspace(void) {
+    uint32_t flags = irq_save();
+
+    console_backspace_unlocked();
+
+    irq_restore(flags);
+}
+
+void console_putc(char c) {
+    uint32_t flags = irq_save();
+
+    console_putc_unlocked(c);
+
+    irq_restore(flags);
+}
+
+void console_write(const char *text) {
+    uint32_t flags = irq_save();
+
+    console_write_unlocked(text);
+
+    irq_restore(flags);
+}
+
+void console_write_colored(
+    const char *text,
+    uint8_t red,
+    uint8_t green,
+    uint8_t blue
+) {
+    if (text == 0)
+        return;
+
+    uint32_t flags = irq_save();
+
+    /* Preserve the current console colour. */
+    uint8_t old_red = text_red;
+    uint8_t old_green = text_green;
+    uint8_t old_blue = text_blue;
+
+    /* Apply the requested colour. */
+    text_red = red;
+    text_green = green;
+    text_blue = blue;
+
+    console_write_unlocked(text);
+
+    /* Restore the default colour. */
+    text_red = old_red;
+    text_green = old_green;
+    text_blue = old_blue;
+
+    irq_restore(flags);
+}
+
+void console_clear(void) {
+    uint32_t flags = irq_save();
+
+    if (console_ready) {
+        framebuffer_fill_rect(
+            console_x,
+            console_y,
+            console_width,
+            console_height,
+            0, 0, 0
+        );
+
+        cursor_x = 0;
+        cursor_y = 0;
+    }
+
+    irq_restore(flags);
+}
+
+void console_log(const char *message) {
+    if (message == 0)
+        return;
+
+    uint32_t flags = irq_save();
+
+    console_write_unlocked("[MUTISO] ");
+    console_write_unlocked(message);
+    console_newline_unlocked();
+
+    irq_restore(flags);
+}
+
+void console_cursor_set_visible(int visible)
+{
+    uint32_t flags = irq_save();
+
+    if (console_ready) {
+        uint8_t red = visible ? 80 : 0;
+        uint8_t green = visible ? 180 : 0;
+        uint8_t blue = visible ? 120 : 0;
+
+        if (cursor_x + FONT_WIDTH <= console_width && cursor_y + FONT_HEIGHT <= console_height) {
+            framebuffer_fill_rect(
+                console_x + cursor_x,
+                console_y + cursor_y + FONT_HEIGHT - 2,
+                FONT_WIDTH,
+                2,
+                red,
+                green,
+                blue
+            );
+        }
+    }
+
+    irq_restore(flags);
+}
+
+void console_input_begin(void)
+{
+    uint32_t flags = irq_save();
+
+    input_rendered_length = 0;
+    input_rendered_cursor = 0;
+
+    irq_restore(flags);
+}
+
+void console_input_update(
+    const char *text,
+    uint32_t length,
+    uint32_t cursor_position
+)
+{
+    if (text == 0)
+        return;
+
+    if (cursor_position > length)
+        cursor_position = length;
+
+    uint32_t flags = irq_save();
+
+    if (console_ready) {
+
+        /* Move from the old cursor position to the old line's end. */
+        for (uint32_t i = input_rendered_cursor;
+             i < input_rendered_length; i++) {
+            console_move_right_unlocked();
+        }
+
+        /* Erase the previous input line. */
+        for (uint32_t i = 0; i < input_rendered_length; i++) {
+            console_backspace_unlocked();
+        }
+
+        /* Draw the updated input buffer. */
+        for (uint32_t i = 0; i < length; i++) {
+            console_putc_unlocked(text[i]);
+        }
+
+        /* Position the cursor at the requested logical position. */
+        for (uint32_t i = cursor_position; i < length; i++) {
+            console_move_left_unlocked();
+        }
+
+        input_rendered_length = length;
+        input_rendered_cursor = cursor_position;
+    }
+
+    irq_restore(flags);
+}

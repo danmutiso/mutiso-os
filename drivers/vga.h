@@ -27,5 +27,6 @@ void vga_putc(const char c, const unsigned char atrr);
 void vga_puts(const char *string, unsigned char atrr);
 void vga_put_uint(uint32_t number);
 void vga_set_cursor(int new_row, int new_column);
+void vga_write_at(int row, int column, char c, unsigned char attr);
 
 #endif

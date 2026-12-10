@@ -1,6 +1,5 @@
 #include "idt.h"
 
-extern void pit_stub(void);
 #define IDT_ENTRIES 256
 
 static struct idt_entry idt[IDT_ENTRIES];

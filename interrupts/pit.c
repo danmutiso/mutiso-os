@@ -6,13 +6,12 @@
 #define PIT_TARGET_FREQUENCY 100
 
 static volatile uint32_t timer_ticks = 0;
-static uint32_t last_displayed_tick = 0;
 
 void init_pit(void){
 
     uint16_t divisor = PIT_FREQUENCY / PIT_TARGET_FREQUENCY;
 
-    outb(0x43, 0x36);
+    outb(0x43, 0x36);	//configuration port | command port
     outb(0x40, divisor & 0xff);
     outb(0x40, divisor >> 8);
 }

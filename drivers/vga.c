@@ -85,3 +85,15 @@ void vga_set_cursor(int new_row, int new_column){
     column = new_column;
 }
 
+void vga_write_at(int row, int column, char c, unsigned char attr){
+
+    if(row < 0 || row >= VGA_HEIGHT ||
+       column < 0 || column >= VGA_WIDTH){
+        return;
+    }
+
+    unsigned int position = (row * VGA_WIDTH + column) * 2;
+
+    VGA_MEMORY[position] = c;
+    VGA_MEMORY[position + 1] = attr;
+}

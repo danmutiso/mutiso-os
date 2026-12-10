@@ -3,8 +3,44 @@
 #include "vga.h"
 #include "../interrupts/pic.h"
 
+#define KEYBOARD_BUFFER_SIZE 128
+
 static int shift_pressed = 0;
 static int caps_pressed = 0;
+static int extended_prefix = 0;
+
+static volatile keyboard_event_t keyboard_buffer[KEYBOARD_BUFFER_SIZE];
+static volatile uint32_t buffer_read = 0;
+static volatile uint32_t buffer_write = 0;
+
+static void keyboard_buffer_push(keyboard_event_type_t type,
+                                 char character)
+{
+    uint32_t next = (buffer_write + 1) % KEYBOARD_BUFFER_SIZE;
+
+    if (next == buffer_read)
+        return;
+
+    keyboard_buffer[buffer_write].type = type;
+    keyboard_buffer[buffer_write].character = character;
+
+    /* Publish the event only after its fields have been written. */
+    buffer_write = next;
+}
+
+int keyboard_get_event(keyboard_event_t *event)
+{
+    if (event == 0 || buffer_read == buffer_write)
+        return 0;
+
+    event->type = keyboard_buffer[buffer_read].type;
+    event->character = keyboard_buffer[buffer_read].character;
+
+    buffer_read = (buffer_read + 1) % KEYBOARD_BUFFER_SIZE;
+
+    return 1;
+}
+
 static const char keyboard_map[] = {
     0,       // 0x00
     0,       // 0x01 Escape
@@ -294,61 +330,103 @@ void keyboard_handler(void)
 {
     unsigned char scan_code;
     unsigned char character;
+    unsigned char status;
 
+    /* Read controller status before accessing the data port. */
+    status = inb(KEYBOARD_STATUS_PORT);
+
+    /* No data is available. */
+    if (!(status & KEYBOARD_OUTPUT_READY))
+        goto done;
+
+    /* Consume the available byte. */
     scan_code = inb(KEYBOARD_DATA_PORT);
 
-    if (scan_code == KEY_LEFT_SHIFT_P || scan_code == KEY_RIGHT_SHIFT_P) {
+    /* Do not interpret auxiliary-device data as keyboard input. */
+    if (status & KEYBOARD_AUXILIARY_DATA)
+        goto done;
+
+    /* Extended keys begin with the E0 prefix. */
+    if (scan_code == KEY_EXTENDED_PREFIX) {
+        extended_prefix = 1;
+        goto done;
+    }
+
+    /* Process the byte following an E0 prefix. */
+    if (extended_prefix) {
+        extended_prefix = 0;
+
+        /* Ignore extended key-release codes. */
+        if (scan_code & KEY_RELEASE)
+            goto done;
+
+        if (scan_code == KEY_UP) {
+            keyboard_buffer_push(KEY_EVENT_UP, 0);
+        }
+        else if (scan_code == KEY_DOWN) {
+            keyboard_buffer_push(KEY_EVENT_DOWN, 0);
+        }
+        else if (scan_code == KEY_LEFT) {
+            keyboard_buffer_push(KEY_EVENT_LEFT, 0);
+        }
+        else if (scan_code == KEY_RIGHT) {
+            keyboard_buffer_push(KEY_EVENT_RIGHT, 0);
+        }
+        else if (scan_code == KEY_DELETE) {
+            keyboard_buffer_push(KEY_EVENT_DELETE, 0);
+        }
+
+        goto done;
+    }
+
+    if (scan_code == KEY_LEFT_SHIFT_P ||
+        scan_code == KEY_RIGHT_SHIFT_P) {
         shift_pressed = 1;
-        pic_send_eoi(1);
-        return;
+        goto done;
     }
 
-    if (scan_code == KEY_LEFT_SHIFT_R || scan_code == KEY_RIGHT_SHIFT_R) {
+    if (scan_code == KEY_LEFT_SHIFT_R ||
+        scan_code == KEY_RIGHT_SHIFT_R) {
         shift_pressed = 0;
-        pic_send_eoi(1);
-        return;
+        goto done;
     }
 
-    if (scan_code == KEY_ENTER){
-        newline();
-        pic_send_eoi(1);
-        return;
+    if (scan_code == KEY_ENTER) {
+        keyboard_buffer_push(KEY_EVENT_CHARACTER, '\n');
+        goto done;
     }
 
-    if (scan_code == KEY_BACKSPACE){
-        backspace();
-        pic_send_eoi(1);
-        return;
+    if (scan_code == KEY_BACKSPACE) {
+        keyboard_buffer_push(KEY_EVENT_CHARACTER, '\b');
+        goto done;
     }
 
-    if (scan_code == KEY_CAPS_LOCK){
+    if (scan_code == KEY_CAPS_LOCK) {
         caps_pressed = !caps_pressed;
-        pic_send_eoi(1);
-        return;
+        goto done;
     }
 
-    if (scan_code & KEY_RELEASE) {
-        pic_send_eoi(1);
-        return;
-    }
+    /* Ignore ordinary key-release codes. */
+    if (scan_code & KEY_RELEASE)
+        goto done;
 
-    /* Prevent array access outside our maps */
-    if (scan_code >= sizeof(keyboard_map)) {
-        pic_send_eoi(1);
-        return;
-    }
+    if (scan_code >= sizeof(keyboard_map))
+        goto done;
 
     if (shift_pressed) {
         character = shift_keyboard_map[scan_code];
-    }else if(caps_pressed){
+    }
+    else if (caps_pressed) {
         character = caps_keyboard_map[scan_code];
-    }else{
+    }
+    else {
         character = keyboard_map[scan_code];
     }
 
-    if(character){
-        vga_putc(character, LIGHT_GREEN);
+    if (character) {
+        keyboard_buffer_push(KEY_EVENT_CHARACTER, character);
     }
 
+done:
     pic_send_eoi(1);
 }
