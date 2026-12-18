@@ -1,5 +1,4 @@
 #include <stdint.h>
-
 #include "../boot/multiboot.h"
 #include "../drivers/framebuffer.h"
 #include "../drivers/console.h"
@@ -61,20 +60,18 @@ static void draw_terminal_header(void) {
 
 void kernel_main(uint32_t magic, uint32_t mbi_addr) {
 
-	__asm__ volatile ("cli" ::: "memory");
-    vga_clear();
+    /* cli stands for clear interrupt flag (if flag) memory means do not move memory operations across this assembly statment in ways that violate the compiler's ordering assumptions */
+	__asm__ volatile ("cli" ::: "memory"); 
 
+    /* check whether the returned mutliboot information has the correct multiboot magic number. if not we put the cpu in a state of halt */
     if (magic != MULTIBOOT_BOOTLOADER_MAGIC) {
-        while (1)
+        while (1){
             halt_cpu();
+        }
     }
 
+    /* mbi here is a pointer to the structure multiboot_info_t while the right hand side means treat the address mbi_addr which is our second argument and contains information pushed into memory from ebx as a pointer to the structure */
     multiboot_info_t *mbi = (multiboot_info_t *)mbi_addr;
-
-    if (!(mbi->flags & MULTIBOOT_INFO_FRAMEBUFFER)) {
-        while (1)
-            halt_cpu();
-    }
 
     if (framebuffer_init(mbi) != 0) {
         while (1)
@@ -82,26 +79,12 @@ void kernel_main(uint32_t magic, uint32_t mbi_addr) {
     }
 
     /* Clear framebuffer */
-    framebuffer_fill_rect(
-        0, 0,
-        framebuffer.width,
-        framebuffer.height,
-        0, 0, 0
-    );
+    framebuffer_fill_rect(0, 0, framebuffer.width, framebuffer.height, 0, 0, 0);
 
     /* Display boot logo */
-    uint32_t logo_x =
-        (framebuffer.width - MUTISO_LOGO_W) / 2;
-
-    uint32_t logo_y =
-        (framebuffer.height - MUTISO_LOGO_H_PX) / 2;
-
-    framebuffer_draw_image(
-        logo_x, logo_y,
-        mutiso_logo,
-        MUTISO_LOGO_W,
-        MUTISO_LOGO_H_PX
-    );
+    uint32_t logo_x = (framebuffer.width - MUTISO_LOGO_W) / 2;
+    uint32_t logo_y = (framebuffer.height - MUTISO_LOGO_H_PX) / 2;
+    framebuffer_draw_image(logo_x, logo_y, mutiso_logo, MUTISO_LOGO_W, MUTISO_LOGO_H_PX);
 
     /* Initialize kernel subsystems */
     init_gdt();
@@ -114,19 +97,8 @@ void kernel_main(uint32_t magic, uint32_t mbi_addr) {
     init_pit();
 
     /* Transition to terminal */
-    framebuffer_fill_rect(
-        0, 0,
-        framebuffer.width,
-        framebuffer.height,
-        0, 0, 0
-    );
-
-    framebuffer_draw_image(
-        32, 16,
-        mutiso_logo_64,
-        MUTISO_LOGO_64_W,
-        MUTISO_LOGO_64_H_PX
-    );
+    framebuffer_fill_rect(0, 0, framebuffer.width, framebuffer.height, 0, 0, 0);
+    framebuffer_draw_image(32, 16, mutiso_logo_64, MUTISO_LOGO_64_W,MUTISO_LOGO_64_H_PX);
     
     /* Draw terminal header */
     draw_terminal_header();

@@ -5,7 +5,7 @@
 #include <stddef.h>
 
 #define MULTIBOOT_BOOTLOADER_MAGIC 0x2BADB002
-#define MULTIBOOT_INFO_FRAMEBUFFER (1u << 12)
+#define MULTIBOOT_INFO_FRAMEBUFFER (1u << 12) /* this represents this 00000000 00000000 00010000 00000000 the 1 bit should be there to signify that the frambuffer information was returned */ 
 
 typedef struct __attribute__((packed)) {
 
