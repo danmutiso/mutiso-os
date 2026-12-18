@@ -13,13 +13,12 @@ static volatile keyboard_event_t keyboard_buffer[KEYBOARD_BUFFER_SIZE];
 static volatile uint32_t buffer_read = 0;
 static volatile uint32_t buffer_write = 0;
 
-static void keyboard_buffer_push(keyboard_event_type_t type,
-                                 char character)
-{
+static void keyboard_buffer_push(keyboard_event_type_t type,char character){
     uint32_t next = (buffer_write + 1) % KEYBOARD_BUFFER_SIZE;
 
-    if (next == buffer_read)
+    if (next == buffer_read){
         return;
+    }
 
     keyboard_buffer[buffer_write].type = type;
     keyboard_buffer[buffer_write].character = character;
@@ -28,16 +27,15 @@ static void keyboard_buffer_push(keyboard_event_type_t type,
     buffer_write = next;
 }
 
-int keyboard_get_event(keyboard_event_t *event)
-{
-    if (event == 0 || buffer_read == buffer_write)
+int keyboard_get_event(keyboard_event_t *event){
+    if (event == 0 || buffer_read == buffer_write){
         return 0;
+    }
 
     event->type = keyboard_buffer[buffer_read].type;
     event->character = keyboard_buffer[buffer_read].character;
 
     buffer_read = (buffer_read + 1) % KEYBOARD_BUFFER_SIZE;
-
     return 1;
 }
 

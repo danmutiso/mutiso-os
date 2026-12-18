@@ -36,7 +36,6 @@ static void terminal_save_history(const char *command)
     }
 
     command_history[history_next][i] = '\0';
-
     history_next = (history_next + 1) % HISTORY_SIZE;
 
     if (history_count < HISTORY_SIZE)
@@ -55,11 +54,7 @@ static void terminal_replace_input(const char *command)
     input_buffer[input_length] = '\0';
     input_cursor = input_length;
 
-    console_input_update(
-        input_buffer,
-        input_length,
-        input_cursor
-    );
+    console_input_update(input_buffer, input_length,input_cursor);
 }
 
 static void terminal_cursor_left(void)
@@ -67,11 +62,7 @@ static void terminal_cursor_left(void)
     if (input_cursor > 0) {
         input_cursor--;
 
-        console_input_update(
-            input_buffer,
-            input_length,
-            input_cursor
-        );
+        console_input_update(input_buffer, input_length, input_cursor);
     }
 }
 
@@ -80,11 +71,7 @@ static void terminal_cursor_right(void)
     if (input_cursor < input_length) {
         input_cursor++;
 
-        console_input_update(
-            input_buffer,
-            input_length,
-            input_cursor
-        );
+        console_input_update(input_buffer, input_length, input_cursor);
     }
 }
 
@@ -106,11 +93,7 @@ static void terminal_insert_char(char character)
 
     input_buffer[input_length] = '\0';
 
-    console_input_update(
-        input_buffer,
-        input_length,
-        input_cursor
-    );
+    console_input_update(input_buffer,input_length,input_cursor);
 }
 
 static void terminal_delete_char(void)
@@ -125,11 +108,7 @@ static void terminal_delete_char(void)
     input_length--;
     input_buffer[input_length] = '\0';
 
-    console_input_update(
-        input_buffer,
-        input_length,
-        input_cursor
-    );
+    console_input_update(input_buffer,input_length,input_cursor);
 }
 
 static void terminal_history_up(void)
@@ -160,20 +139,14 @@ static void terminal_history_down(void)
 
     history_position--;
 
-    uint32_t index =
-        (history_next + HISTORY_SIZE - 1 - history_position)
-        % HISTORY_SIZE;
-
+    uint32_t index = (history_next + HISTORY_SIZE - 1 - history_position) % HISTORY_SIZE;
     terminal_replace_input(command_history[index]);
 }
 
 static void terminal_write_prompt(void)
 {
     /* Username and hostname. */
-    console_write_colored(
-        "mutiso@kernel",
-        80, 210, 130
-    );
+    console_write_colored("mutiso@kernel", 80, 210, 130);
 
     /* Prompt separator. */
     console_write(":~$ ");
@@ -182,12 +155,7 @@ static void terminal_write_prompt(void)
 static void terminal_submit_line(void)
 {
     input_cursor = input_length;
-
-    console_input_update(
-        input_buffer,
-        input_length,
-        input_cursor
-    );
+    console_input_update(input_buffer,input_length,input_cursor);
 
     input_buffer[input_length] = '\0';
     console_putc('\n');
@@ -223,14 +191,11 @@ void terminal_task(void)
 
         if ((uint32_t)(now - last_blink_tick) >= 50) {
             cursor_visible = !cursor_visible;
-
             console_cursor_set_visible(cursor_visible);
-
             last_blink_tick = now;
         }
-
+  
         if (keyboard_get_event(&event)) {
-
             /* Hide the cursor while changing terminal contents. */
             console_cursor_set_visible(0);
 
@@ -255,13 +220,9 @@ void terminal_task(void)
                 
                         input_buffer[input_length] = '\0';
                 
-                        console_input_update(
-                            input_buffer,
-                            input_length,
-                            input_cursor
-                        );
+                        console_input_update(input_buffer,input_length,input_cursor);
                     }
-                }
+                } 
                 else if (character >= 32 && character <= 126) {
                     history_position = -1;
                 

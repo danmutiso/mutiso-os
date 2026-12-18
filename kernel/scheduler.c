@@ -75,12 +75,10 @@ task_state_t scheduler_get_task_state(uint32_t id){
     /* Check ordinary tasks */
     for(uint32_t i = 0; i < MAX_USER_TASKS; i++){
 
-        if(tasks[i].id == id &&
-           tasks[i].state != TASK_UNUSED){
+        if(tasks[i].id == id && tasks[i].state != TASK_UNUSED){
             return tasks[i].state;
         }
     }
-
     return TASK_UNUSED;
 }
 
@@ -88,8 +86,7 @@ task_state_t scheduler_get_task_state(uint32_t id){
 __attribute__((noreturn)) void scheduler_exit_current(void){
 
     /* Idle is not allowed to terminate */
-    if(current_task == 0 ||
-       current_task == &tasks[IDLE_TASK_SLOT]){
+    if(current_task == 0 || current_task == &tasks[IDLE_TASK_SLOT]){
         for(;;){
             __asm__ volatile("cli;hlt");
         }
@@ -106,8 +103,7 @@ __attribute__((noreturn)) void scheduler_exit_current(void){
 
 void scheduler_yield(void){
 
-    if(current_task == 0 ||
-       current_task == &tasks[IDLE_TASK_SLOT]){
+    if(current_task == 0 || current_task == &tasks[IDLE_TASK_SLOT]){
         return;
     }
 
@@ -152,7 +148,6 @@ uint32_t scheduler_schedule(uint32_t current_esp){
 
     /* First scheduling decision */
     if(current_task == 0){
-
         for(uint32_t i = 0; i < MAX_USER_TASKS; i++){
 
             if(tasks[i].state == TASK_READY){
@@ -181,7 +176,6 @@ uint32_t scheduler_schedule(uint32_t current_esp){
 
     /* Search ordinary tasks only */
     uint32_t current_index = current_task - tasks;
-
     uint32_t limit;
     
     if(current_index == IDLE_TASK_SLOT){
