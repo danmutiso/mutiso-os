@@ -14,6 +14,7 @@ section .text
     global page_fault_stub
     global test_protected_write
     global page_fault_test_recovery
+    global test_protected_write_fault_instruction
 
 keyboard_stub:
     pusha
@@ -101,7 +102,8 @@ test_protected_write:
     ; Retrieve the address passed by C.
     mov edx, [esp + 4]
 
-    ; Attempt the protected write.
+    ; Exact instruction expected to trigger the page fault.
+test_protected_write_fault_instruction:
     mov dword [edx], 0x12345678
 
     ; Reaching here means the write was not blocked.
