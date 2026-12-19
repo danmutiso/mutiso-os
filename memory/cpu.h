@@ -1,0 +1,15 @@
+#ifndef CPU_H
+#define CPU_H
+
+#include <stdint.h>
+
+void cpu_cpuid(uint32_t leaf, uint32_t *eax, uint32_t *ebx, uint32_t *ecx, uint32_t *edx);
+int cpu_supports_pse(void);
+void cpu_enable_pse(void);
+void cpu_load_cr3(uint32_t page_directory_address);
+void cpu_enable_paging(void);
+void cpu_invalidate_page(uint32_t virtual_address);
+void cpu_enable_write_protect(void);
+uint32_t cpu_read_cr2(void);
+
+#endif

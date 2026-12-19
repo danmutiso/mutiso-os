@@ -1,0 +1,75 @@
+[BITS 32]
+
+section .text
+global cpu_cpuid
+global cpu_enable_pse
+global cpu_load_cr3
+global cpu_enable_paging
+global cpu_invalidate_page
+global cpu_enable_write_protect
+global cpu_read_cr2
+
+cpu_cpuid:
+    push ebp
+    mov ebp, esp
+
+    push ebx
+    push esi
+
+    mov eax, [ebp + 8]
+    cpuid
+
+    mov esi, [ebp + 12]
+    mov [esi], eax
+
+    mov esi, [ebp + 16]
+    mov [esi], ebx
+
+    mov esi, [ebp + 20]
+    mov [esi], ecx
+
+    mov esi, [ebp + 24]
+    mov [esi], edx
+
+    pop esi
+    pop ebx
+    pop ebp
+    ret
+
+; void cpu_enable_pse(void)
+cpu_enable_pse:
+    mov eax, cr4
+    or eax, 0x10
+    mov cr4, eax
+    ret
+
+; void cpu_load_cr3(uint32_t page_directory_address)
+cpu_load_cr3:
+    mov eax, [esp + 4]
+    mov cr3, eax
+    ret
+
+; void cpu_enable_paging(void)
+cpu_enable_paging:
+    mov eax, cr0
+    or eax, 0x80000000
+    mov cr0, eax
+    ret
+    
+; void cpu_invalidate_page(uint32_t virtual_address)
+cpu_invalidate_page:
+    mov eax, [esp + 4]
+    invlpg [eax]
+    ret
+
+; void cpu_enable_write_protect(void)
+cpu_enable_write_protect:
+    mov eax, cr0
+    or eax, 0x00010000
+    mov cr0, eax
+    ret
+
+; uint32_t cpu_read_cr2(void)
+cpu_read_cr2:
+    mov eax, cr2
+    ret

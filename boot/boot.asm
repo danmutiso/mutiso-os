@@ -2,8 +2,8 @@ section .multiboot
 align 4
 
 dd 0x1BADB002					;multiboot magic number
-dd 0x00000004					;set flag -> asking for video mode information
-dd - (0x1BADB002 + 0x00000004)	;checksum that satisfies the multiboot header
+dd 0x00000006					;set flag -> asking for video mode information and memory information too. (video mode is 4 and memory is 2 both equal to 6)
+dd - (0x1BADB002 + 0x00000006)	;checksum that satisfies the multiboot header
 
 ;reserved address fields (flag 16 is not used)
 dd 0

@@ -6,6 +6,7 @@
 
 #define MULTIBOOT_BOOTLOADER_MAGIC 0x2BADB002
 #define MULTIBOOT_INFO_FRAMEBUFFER (1u << 12) /* this represents this 00000000 00000000 00010000 00000000 the 1 bit should be there to signify that the frambuffer information was returned */ 
+#define MULTIBOOT_INFO_MEMORY_MAP (1u << 6) /* this represents this 00000000 00000000 00000000 00100000 the 1 bit should be there to signify that the memory information was returned */
 
 typedef struct __attribute__((packed)) {
 
@@ -65,31 +66,27 @@ typedef struct __attribute__((packed)) {
 
 } multiboot_info_t;
 
-_Static_assert(offsetof(multiboot_info_t, flags) == 0,
-               "Invalid flags offset");
+_Static_assert(offsetof(multiboot_info_t, flags) == 0,"Invalid flags offset");
+_Static_assert(offsetof(multiboot_info_t, mmap_length) == 44,"Invalid memory map offset");
+_Static_assert(offsetof(multiboot_info_t, framebuffer_addr) == 88, "Invalid framebuffer address offset");
+_Static_assert(offsetof(multiboot_info_t, framebuffer_pitch) == 96, "Invalid framebuffer pitch offset");
+_Static_assert(offsetof(multiboot_info_t, framebuffer_width) == 100, "Invalid framebuffer width offset");
+_Static_assert(offsetof(multiboot_info_t, framebuffer_height) == 104, "Invalid framebuffer height offset");
+_Static_assert(offsetof(multiboot_info_t, framebuffer_bpp) == 108, "Invalid framebuffer bpp offset");
+_Static_assert(offsetof(multiboot_info_t, framebuffer_type) == 109, "Invalid framebuffer type offset");
+_Static_assert(sizeof(multiboot_info_t) == 116, "Invalid Multiboot structure size");
 
-_Static_assert(offsetof(multiboot_info_t, mmap_length) == 44,
-               "Invalid memory map offset");
 
-_Static_assert(offsetof(multiboot_info_t, framebuffer_addr) == 88,
-               "Invalid framebuffer address offset");
+typedef struct __attribute__((packed)){
+	uint32_t size;
+	uint64_t addr;
+	uint64_t len;
+	uint32_t type;
+}multiboot_mmap_entry_t;
 
-_Static_assert(offsetof(multiboot_info_t, framebuffer_pitch) == 96,
-               "Invalid framebuffer pitch offset");
-
-_Static_assert(offsetof(multiboot_info_t, framebuffer_width) == 100,
-               "Invalid framebuffer width offset");
-
-_Static_assert(offsetof(multiboot_info_t, framebuffer_height) == 104,
-               "Invalid framebuffer height offset");
-
-_Static_assert(offsetof(multiboot_info_t, framebuffer_bpp) == 108,
-               "Invalid framebuffer bpp offset");
-
-_Static_assert(offsetof(multiboot_info_t, framebuffer_type) == 109,
-               "Invalid framebuffer type offset");
-
-_Static_assert(sizeof(multiboot_info_t) == 116,
-               "Invalid Multiboot structure size");
+_Static_assert(sizeof(multiboot_mmap_entry_t) == 24, "Invalid Multiboot memory map entry size");
+_Static_assert(offsetof(multiboot_mmap_entry_t, addr) == 4, "Invalid memory map address offset");
+_Static_assert(offsetof(multiboot_mmap_entry_t, len) == 12, "Invalid memory map length offset");
+_Static_assert(offsetof(multiboot_mmap_entry_t, type) == 20, "Invalid memory map type offset");
 
 #endif
