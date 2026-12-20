@@ -377,3 +377,36 @@ void console_input_update(
 
     irq_restore(flags);
 }
+
+void console_log_colored(const char *prefix,uint8_t red,uint8_t green,uint8_t blue,const char *message) {
+
+    if (prefix == 0 || message == 0)
+        return;
+
+    uint32_t flags = irq_save();
+
+    /* Write the system prefix in the normal console colour. */
+    console_write_unlocked("[MUTISO] ");
+
+    /* Save the current console colour. */
+    uint8_t old_red = text_red;
+    uint8_t old_green = text_green;
+    uint8_t old_blue = text_blue;
+
+    /* Apply the log-level colour. */
+    text_red = red;
+    text_green = green;
+    text_blue = blue;
+
+    console_write_unlocked(prefix);
+
+    /* Restore the normal console colour for the message. */
+    text_red = old_red;
+    text_green = old_green;
+    text_blue = old_blue;
+
+    console_write_unlocked(message);
+    console_newline_unlocked();
+
+    irq_restore(flags);
+}

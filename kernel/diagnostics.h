@@ -1,0 +1,23 @@
+#ifndef DIAGNOSTICS_H
+#define DIAGNOSTICS_H
+
+#include <stdint.h>
+
+/* Physical memory manager diagnostics. */
+void diagnostics_pmm(int pmm_status);
+
+/* Paging subsystem tests. */
+void diagnostics_paging(void);
+
+/* Kernel write-protection test. */
+void diagnostics_write_protection(void);
+
+/* Called by the page-fault ISR. */
+typedef struct page_fault_frame page_fault_frame_t;
+void page_fault_handler(uint32_t error_code,page_fault_frame_t *frame);
+
+void diagnostics_draw_dashboard(int pmm_status);
+/* Kernel heap diagnostics. */
+void diagnostics_heap(void);
+
+#endif
