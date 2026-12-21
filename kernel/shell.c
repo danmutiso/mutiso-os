@@ -53,6 +53,36 @@ static void shell_format_number(uint32_t number, char *buffer)
     buffer[length] = '\0';
 }
 
+/* Parse an unsigned decimal number safely. */
+static int shell_parse_uint32(
+    const char *start,
+    const char *end,
+    uint32_t *result
+)
+{
+    if (start == end || result == 0)
+        return -1;
+
+    uint32_t value = 0;
+
+    while (start < end) {
+
+        if (*start < '0' || *start > '9')
+            return -1;
+
+        uint32_t digit = (uint32_t)(*start - '0');
+
+        if (value > (0xFFFFFFFFu - digit) / 10u)
+            return -1;
+
+        value = value * 10u + digit;
+        start++;
+    }
+
+    *result = value;
+    return 0;
+}
+
 /* Return a readable task state. */
 static const char *shell_task_state_name(managed_task_state_t state)
 {
@@ -196,6 +226,82 @@ static void shell_task_stop(
     console_write("No registered task matches that name.\n");
 }
 
+/* Display or configure task capacity. */
+static void shell_task_limit(const char *parameters)
+{
+    uint32_t current_limit = task_manager_get_limit();
+    uint32_t active_count = task_manager_get_active_count();
+
+    /* Display current capacity. */
+    if (*parameters == '\0') {
+
+        console_write("Task capacity\n");
+        console_write("-----------------------------\n");
+
+        console_write("Configured limit: ");
+        char buffer[11];
+
+        shell_format_number(current_limit, buffer);
+        console_write(buffer);
+
+        console_write("\nOccupied slots:   ");
+        shell_format_number(active_count, buffer);
+        console_write(buffer);
+
+        console_write("\nCompiled maximum: ");
+        shell_format_number(MAX_TASK_SLOTS, buffer);
+        console_write(buffer);
+
+        console_write("\nAvailable slots:  ");
+        shell_format_number(
+            current_limit - active_count,
+            buffer
+        );
+        console_write(buffer);
+
+        console_write("\n");
+        return;
+    }
+
+    /* Parse the requested limit. */
+    const char *end = parameters;
+
+    while (*end && !shell_is_space(*end))
+        end++;
+
+    if (*shell_skip_spaces(end) != '\0') {
+        console_write("Usage: tsk limit [number]\n");
+        return;
+    }
+
+    uint32_t requested_limit;
+
+    if (shell_parse_uint32(parameters, end, &requested_limit) != 0) {
+        console_write("Invalid task limit.\n");
+        return;
+    }
+
+    if (task_manager_set_limit(requested_limit) != 0) {
+        console_write("Unable to set task limit.\n");
+        console_write("Check the range, active tasks and available memory.\n");
+        return;
+    }
+
+    char buffer[11];
+
+    console_write("Task limit updated: ");
+
+    shell_format_number(current_limit, buffer);
+    console_write(buffer);
+
+    console_write(" -> ");
+
+    shell_format_number(task_manager_get_limit(), buffer);
+    console_write(buffer);
+
+    console_write("\n");
+}
+
 /* Handle the tsk command and its subcommands. */
 static void shell_execute_task_command(const char *arguments)
 {
@@ -332,10 +438,15 @@ static void shell_execute_task_command(const char *arguments)
 
         shell_task_stop(parameters, name_end);
     }
+        /* tsk limit [number] */
+    else if (shell_word_equals(operation, operation_end, "limit")) {
+
+        shell_task_limit(parameters);
+    }
     else {
         console_write("Unknown tsk command.\n");
         console_write(
-            "Usage: tsk list | tsk info <name> | tsk start <name> | tsk stop <name>\n"
+            "tsk list | tsk info <name> | tsk start <name> | tsk stop <name> | tsk limit [number]"
         );
     }
 }
@@ -370,6 +481,7 @@ void shell_execute(const char *input)
         console_write("          tsk info <name>\n");
         console_write("          tsk start <name>\n");
         console_write("          tsk stop <name>\n");
+        console_write("          tsk limit [number]\n");
     }
     else if (shell_word_equals(command, command_end, "clear")) {
 
