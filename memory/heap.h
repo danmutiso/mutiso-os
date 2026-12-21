@@ -12,4 +12,7 @@ void *kmalloc(uint32_t size);
 /* Free a previously allocated block. */
 int kfree(void *pointer);
 
+/* Validate heap metadata and free-list structure. */
+int heap_validate(void);
+
 #endif

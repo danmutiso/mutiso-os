@@ -8,6 +8,8 @@ global cpu_enable_paging
 global cpu_invalidate_page
 global cpu_enable_write_protect
 global cpu_read_cr2
+global cpu_save_interrupt_state
+global cpu_restore_interrupt_state
 
 cpu_cpuid:
     push ebp
@@ -72,4 +74,27 @@ cpu_enable_write_protect:
 ; uint32_t cpu_read_cr2(void)
 cpu_read_cr2:
     mov eax, cr2
+    ret
+
+; uint32_t cpu_save_interrupt_state(void)
+; Save the current EFLAGS, then disable interrupts.
+cpu_save_interrupt_state:
+    pushfd
+    cli
+    pop eax
+    ret
+
+
+; void cpu_restore_interrupt_state(uint32_t flags)
+; Restore the previous interrupt-enabled/disabled state.
+cpu_restore_interrupt_state:
+    mov eax, [esp + 4]
+    test eax, 0x200
+    jz .keep_disabled
+
+    sti
+    ret
+
+.keep_disabled:
+    cli
     ret

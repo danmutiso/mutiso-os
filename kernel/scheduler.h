@@ -1,21 +1,25 @@
 #ifndef SCHEDULER_H
 #define SCHEDULER_H
-
 #include <stdint.h>
 
 typedef enum {
-	TASK_UNUSED, 
-	TASK_READY, 
-	TASK_RUNNING, 
-	TASK_SLEEPING,
-	TASK_TERMINATED
+    TASK_UNUSED,
+    TASK_READY,
+    TASK_RUNNING,
+    TASK_SLEEPING,
+    TASK_TERMINATED
 } task_state_t;
 
-typedef struct {
-	uint32_t id; 
-	uint32_t esp; 
-	task_state_t state;
-	void (*entry)(void);
+typedef struct task {
+    uint32_t id;
+    uint32_t esp;
+    task_state_t state;
+    void (*entry)(void);
+    void *stack_base;
+    uint32_t stack_size;
+    struct task *prev;
+    struct task *next;
+
 } task_t;
 
 void scheduler_init(void);

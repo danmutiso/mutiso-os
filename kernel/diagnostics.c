@@ -8,6 +8,7 @@
 #include "../interrupts/pit.h"
 #include "dashboard.h"
 #include "../memory/heap.h"
+#include "scheduler.h"
 
 /* State used by the controlled page-fault test. */
 static volatile int expected_page_fault = 0;
@@ -399,7 +400,6 @@ void diagnostics_write_protection(void){
     log_info("(WP TEST) physical frame release passed");
 }
 
-
 static void format_memory_mib(uint32_t frames, char *buffer){
 
     uint32_t whole_mib = frames / 256;
@@ -430,7 +430,6 @@ static void format_memory_mib(uint32_t frames, char *buffer){
     buffer[position] = '\0';
 }
 
-
 static void format_frame_count(uint32_t frames, char *buffer){
 
     char digits[10];
@@ -454,7 +453,6 @@ static void format_frame_count(uint32_t frames, char *buffer){
 
     buffer[position] = '\0';
 }
-
 
 static void format_uptime(char *buffer){
 
@@ -491,7 +489,6 @@ static void format_uptime(char *buffer){
 
     buffer[position] = '\0';
 }
-
 
 void diagnostics_draw_dashboard(int pmm_status){
 
@@ -570,7 +567,7 @@ void diagnostics_draw_dashboard(int pmm_status){
 }
 
 
-void diagnostics_heap(void) {
+void diagnostics_heap(void){
 
     void *first = 0;
     void *second = 0;
@@ -578,7 +575,18 @@ void diagnostics_heap(void) {
     void *merged = 0;
     void *large = 0;
 
-    /* Test that freeing NULL is harmless. */
+    /* -----------------------------------------------------
+       1. INITIAL HEAP INTEGRITY
+       ----------------------------------------------------- */
+
+    if (heap_validate() == 0) {
+        log_info("(HEAP TEST) initial integrity passed");
+    } else {
+        log_error("(HEAP TEST) initial integrity failed");
+        return;
+    }
+
+    /* Freeing NULL must be harmless. */
     if (kfree(0) == 0) {
         log_info("(HEAP TEST) NULL free passed");
     } else {
@@ -586,10 +594,17 @@ void diagnostics_heap(void) {
         return;
     }
 
-    /* Allocate three neighbouring blocks. */
+    /* -----------------------------------------------------
+       2. BASIC ALLOCATION AND SPLITTING
+       ----------------------------------------------------- */
+
+    uint32_t frames_before = pmm_get_free_frames();
+
     first = kmalloc(128);
     second = kmalloc(128);
     third = kmalloc(128);
+
+    uint32_t frames_after = pmm_get_free_frames();
 
     if (first == 0 || second == 0 || third == 0) {
         log_error("(HEAP TEST) basic allocation failed");
@@ -603,7 +618,36 @@ void diagnostics_heap(void) {
 
     log_info("(HEAP TEST) basic allocation passed");
 
-    /* Verify that every returned pointer is 8-byte aligned. */
+    /*
+     * All three allocations must fit inside the already
+     * committed heap page without allocating another frame.
+     */
+    if (frames_before == frames_after) {
+        log_info("(HEAP TEST) block splitting passed");
+    } else {
+        log_error("(HEAP TEST) block splitting failed");
+
+        kfree(first);
+        kfree(second);
+        kfree(third);
+        return;
+    }
+
+    if (heap_validate() != 0) {
+        log_error("(HEAP TEST) integrity after splitting failed");
+
+        kfree(first);
+        kfree(second);
+        kfree(third);
+        return;
+    }
+
+    log_info("(HEAP TEST) integrity after splitting passed");
+
+    /* -----------------------------------------------------
+       3. ALIGNMENT
+       ----------------------------------------------------- */
+
     if (((uintptr_t)first % 8u) == 0 &&
         ((uintptr_t)second % 8u) == 0 &&
         ((uintptr_t)third % 8u) == 0) {
@@ -619,7 +663,10 @@ void diagnostics_heap(void) {
         return;
     }
 
-    /* Write and read the allocated memory. */
+    /* -----------------------------------------------------
+       4. MEMORY READ/WRITE
+       ----------------------------------------------------- */
+
     uint8_t *first_bytes = (uint8_t *)first;
     uint8_t *second_bytes = (uint8_t *)second;
     uint8_t *third_bytes = (uint8_t *)third;
@@ -652,9 +699,11 @@ void diagnostics_heap(void) {
     }
 
     log_info("(HEAP TEST) memory read/write passed");
-    log_info("(HEAP TEST) block splitting passed");
 
-    /* An interior pointer must not be accepted by kfree(). */
+    /* -----------------------------------------------------
+       5. INVALID POINTER REJECTION
+       ----------------------------------------------------- */
+
     if (kfree((void *)((uintptr_t)first + 1)) == -1) {
         log_info("(HEAP TEST) invalid pointer rejection passed");
     } else {
@@ -666,10 +715,10 @@ void diagnostics_heap(void) {
         return;
     }
 
-    /*
-     * Free the first two neighbouring blocks.
-     * They should eventually become one larger free block.
-     */
+    /* -----------------------------------------------------
+       6. FREEING AND COALESCING
+       ----------------------------------------------------- */
+
     if (kfree(first) != 0) {
         log_error("(HEAP TEST) first free failed");
         return;
@@ -684,7 +733,7 @@ void diagnostics_heap(void) {
         return;
     }
 
-    /* The second pointer must now be rejected as a double free. */
+    /* Double-free must be rejected. */
     if (kfree(second) == -1) {
         log_info("(HEAP TEST) double-free rejection passed");
     } else {
@@ -696,7 +745,16 @@ void diagnostics_heap(void) {
 
     second = 0;
 
-    /* Request more than either original block could hold. */
+    if (heap_validate() != 0) {
+        log_error("(HEAP TEST) integrity after coalescing failed");
+
+        kfree(third);
+        return;
+    }
+
+    log_info("(HEAP TEST) integrity after coalescing passed");
+
+    /* The first two neighbouring blocks should now be merged. */
     merged = kmalloc(200);
 
     if (merged == 0) {
@@ -722,10 +780,17 @@ void diagnostics_heap(void) {
 
     third = 0;
 
-    /*
-     * The heap should now have one large free block.
-     * An 8192-byte request requires two additional pages.
-     */
+    if (heap_validate() != 0) {
+        log_error("(HEAP TEST) integrity after freeing blocks failed");
+        return;
+    }
+
+    log_info("(HEAP TEST) integrity after freeing blocks passed");
+
+    /* -----------------------------------------------------
+       7. HEAP EXPANSION
+       ----------------------------------------------------- */
+
     uint32_t free_before = pmm_get_free_frames();
 
     large = kmalloc(8192);
@@ -746,10 +811,7 @@ void diagnostics_heap(void) {
         log_error("(HEAP TEST) physical frame accounting failed");
     }
 
-    /*
-     * Write across the entire allocation.
-     * This checks that the expanded virtual pages are accessible.
-     */
+    /* Write across the entire expanded allocation. */
     uint8_t *large_bytes = (uint8_t *)large;
 
     for (uint32_t i = 0; i < 8192; i++) {
@@ -769,11 +831,313 @@ void diagnostics_heap(void) {
         log_info("(HEAP TEST) expansion read/write passed");
     } else {
         log_error("(HEAP TEST) expansion read/write failed");
+
+        kfree(large);
+        return;
     }
+
+    if (heap_validate() != 0) {
+        log_error("(HEAP TEST) integrity after expansion failed");
+
+        kfree(large);
+        return;
+    }
+
+    log_info("(HEAP TEST) integrity after expansion passed");
 
     if (kfree(large) == 0) {
         log_info("(HEAP TEST) expanded allocation free passed");
     } else {
         log_error("(HEAP TEST) expanded allocation free failed");
+        return;
     }
+
+    large = 0;
+
+    /* -----------------------------------------------------
+       8. REPEATED ALLOCATION/FREE STRESS TEST
+       ----------------------------------------------------- */
+
+    void *stress_blocks[8] = {0};
+
+    const uint32_t stress_sizes[8] = {
+        32, 64, 96, 128, 256, 512, 1024, 2048
+    };
+
+    const uint8_t stress_patterns[8] = {
+        0x10, 0x21, 0x32, 0x43,
+        0x54, 0x65, 0x76, 0x87
+    };
+
+    int stress_passed = 1;
+
+    /* Allocate blocks of different sizes. */
+    for (uint32_t i = 0; i < 8; i++) {
+
+        stress_blocks[i] = kmalloc(stress_sizes[i]);
+
+        if (stress_blocks[i] == 0) {
+            stress_passed = 0;
+            break;
+        }
+
+        uint8_t *bytes = (uint8_t *)stress_blocks[i];
+
+        for (uint32_t j = 0; j < stress_sizes[i]; j++) {
+            bytes[j] = stress_patterns[i];
+        }
+    }
+
+    if (!stress_passed) {
+        log_error("(HEAP TEST) stress allocation failed");
+
+        for (uint32_t i = 0; i < 8; i++) {
+            if (stress_blocks[i] != 0) {
+                kfree(stress_blocks[i]);
+            }
+        }
+
+        return;
+    }
+
+    /* Verify every allocation still contains its own data. */
+    for (uint32_t i = 0; i < 8; i++) {
+
+        uint8_t *bytes = (uint8_t *)stress_blocks[i];
+
+        for (uint32_t j = 0; j < stress_sizes[i]; j++) {
+            if (bytes[j] != stress_patterns[i]) {
+                stress_passed = 0;
+                break;
+            }
+        }
+
+        if (!stress_passed) {
+            break;
+        }
+    }
+
+    if (!stress_passed) {
+        log_error("(HEAP TEST) stress read/write failed");
+    } else {
+        log_info("(HEAP TEST) stress read/write passed");
+    }
+
+    /*
+     * Free in a deliberately non-sequential order.
+     * This exercises different coalescing situations.
+     */
+    const uint32_t free_order[8] = {
+        3, 1, 5, 0, 7, 2, 6, 4
+    };
+
+    for (uint32_t i = 0; i < 8; i++) {
+
+        uint32_t index = free_order[i];
+
+        if (kfree(stress_blocks[index]) != 0) {
+            stress_passed = 0;
+            log_error("(HEAP TEST) stress free failed");
+            break;
+        }
+
+        stress_blocks[index] = 0;
+
+        if (heap_validate() != 0) {
+            stress_passed = 0;
+            log_error("(HEAP TEST) stress integrity failed");
+            break;
+        }
+    }
+
+    /* Clean up any allocations remaining after a failed test. */
+    for (uint32_t i = 0; i < 8; i++) {
+        if (stress_blocks[i] != 0) {
+            kfree(stress_blocks[i]);
+            stress_blocks[i] = 0;
+        }
+    }
+
+    if (!stress_passed) {
+        return;
+    }
+
+    log_info("(HEAP TEST) stress allocation/free passed");
+
+    /* -----------------------------------------------------
+       9. FINAL HEAP INTEGRITY
+       ----------------------------------------------------- */
+
+    if (heap_validate() == 0) {
+        log_info("(HEAP TEST) final integrity passed");
+    } else {
+        log_error("(HEAP TEST) final integrity failed");
+        return;
+    }
+
+    log_info("(HEAP TEST) all heap diagnostics completed");
+}
+
+
+/* ---------------------------------------------------------
+   SCHEDULER TASK LIFECYCLE DIAGNOSTICS
+   --------------------------------------------------------- */
+
+static uint32_t scheduler_test_worker_id = 0;
+static uint32_t scheduler_test_monitor_id = 0;
+
+static volatile uint32_t scheduler_test_worker_runs = 0;
+static volatile int scheduler_test_saw_terminated = 0;
+
+/*
+ * Diagnostic result:
+ *
+ *  0 = Running
+ *  1 = Passed
+ * -1 = Failed
+ */
+static volatile int scheduler_test_result = 0;
+
+
+/*
+ * Worker task:
+ * Runs once, records execution, then returns.
+ */
+static void scheduler_test_worker(void)
+{
+    scheduler_test_worker_runs++;
+
+    log_info("(SCHEDULER TEST) worker executed");
+}
+
+
+/*
+ * Monitor task:
+ * Observes worker termination and reclamation.
+ */
+static void scheduler_test_monitor(void)
+{
+    uint32_t start_tick = pit_get_ticks();
+
+    const uint32_t timeout_ticks = 500u;
+
+    for (;;) {
+
+        task_state_t state =
+            scheduler_get_task_state(scheduler_test_worker_id);
+
+        if (state == TASK_TERMINATED) {
+            scheduler_test_saw_terminated = 1;
+        }
+
+        if (state == TASK_UNUSED) {
+
+            if (scheduler_test_saw_terminated &&
+                scheduler_test_worker_runs == 1) {
+
+                log_info(
+                    "(SCHEDULER TEST) worker termination passed"
+                );
+
+                log_info(
+                    "(SCHEDULER TEST) worker reclamation passed"
+                );
+
+                scheduler_test_result = 1;
+
+            } else {
+
+                log_error(
+                    "(SCHEDULER TEST) worker lifecycle failed"
+                );
+
+                scheduler_test_result = -1;
+            }
+
+            return;
+        }
+
+        if ((uint32_t)(pit_get_ticks() - start_tick)
+                >= timeout_ticks) {
+
+            log_error(
+                "(SCHEDULER TEST) worker lifecycle timeout"
+            );
+
+            scheduler_test_result = -1;
+
+            return;
+        }
+
+        scheduler_yield();
+    }
+}
+
+
+/*
+ * Called by kernel_main() before interrupts are enabled.
+ * Registers the worker and monitor tasks.
+ */
+void diagnostics_scheduler(void)
+{
+    scheduler_test_worker_runs = 0;
+    scheduler_test_saw_terminated = 0;
+
+    scheduler_test_worker_id = 0;
+    scheduler_test_monitor_id = 0;
+
+    scheduler_test_result = 0;
+
+    log_info("(SCHEDULER TEST) starting task lifecycle test");
+
+    int worker_id = scheduler_add_task(
+        scheduler_test_worker
+    );
+
+    if (worker_id <= 0) {
+
+        log_error("(SCHEDULER TEST) worker creation failed");
+
+        scheduler_test_result = -1;
+
+        return;
+    }
+
+    scheduler_test_worker_id = (uint32_t)worker_id;
+
+    int monitor_id = scheduler_add_task(
+        scheduler_test_monitor
+    );
+
+    if (monitor_id <= 0) {
+
+        log_error("(SCHEDULER TEST) monitor creation failed");
+
+        scheduler_test_result = -1;
+
+        return;
+    }
+
+    scheduler_test_monitor_id = (uint32_t)monitor_id;
+
+    log_info("(SCHEDULER TEST) worker and monitor created");
+}
+
+
+/*
+ * Read the current scheduler diagnostic result.
+ *
+ *  0 = Still running
+ *  1 = Passed
+ * -1 = Failed
+ */
+int diagnostics_scheduler_complete(void)
+{
+    if (scheduler_test_worker_id == 0 ||
+        scheduler_test_monitor_id == 0) {
+
+        return -1;
+    }
+
+    return scheduler_test_result;
 }

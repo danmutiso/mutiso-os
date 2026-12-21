@@ -11,5 +11,7 @@ void cpu_enable_paging(void);
 void cpu_invalidate_page(uint32_t virtual_address);
 void cpu_enable_write_protect(void);
 uint32_t cpu_read_cr2(void);
+uint32_t cpu_save_interrupt_state(void);
+void cpu_restore_interrupt_state(uint32_t flags);
 
 #endif

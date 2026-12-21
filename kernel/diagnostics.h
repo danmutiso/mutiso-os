@@ -20,4 +20,9 @@ void diagnostics_draw_dashboard(int pmm_status);
 /* Kernel heap diagnostics. */
 void diagnostics_heap(void);
 
+/* Dynamic task lifecycle diagnostics. */
+void diagnostics_scheduler(void);
+
+int diagnostics_scheduler_complete(void);
+
 #endif

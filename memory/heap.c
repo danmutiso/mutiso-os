@@ -1,6 +1,8 @@
 #include "heap.h"
 #include "pmm.h"
 #include "paging.h"
+#include "cpu.h"
+#include "../drivers/log.h"
 
 #include <stdint.h>
 
@@ -41,7 +43,7 @@ static uint32_t heap_capacity = 0;
 static heap_block_t *heap_tail = 0;
 
 /* initialization of the kernel heap */
-int heap_init(void){
+static int heap_init_unlocked(void){
 
     /* Prevent accidental reinitialization. */
     if (heap_head != 0) {
@@ -153,6 +155,153 @@ static int heap_block_size_valid(heap_block_t *block) {
     }
 
     return 1;
+}
+
+
+/* ---------------------------------------------------------
+   HEAP INTEGRITY VALIDATION
+   --------------------------------------------------------- */
+
+static int heap_validate_unlocked(void){
+
+    /* Basic heap state checks. */
+    if (heap_head == 0 || heap_tail == 0) {
+        return -1;
+    }
+
+    if (heap_capacity == 0 ||
+        heap_capacity > HEAP_MAX_SIZE ||
+        (heap_capacity % PAGE_SIZE) != 0) {
+        return -1;
+    }
+
+    if (heap_page_count != heap_capacity / PAGE_SIZE) {
+        return -1;
+    }
+
+    uintptr_t heap_start = (uintptr_t)HEAP_START;
+    uintptr_t heap_end = heap_start + heap_capacity;
+
+    /* The first block must begin at the heap's start. */
+    if ((uintptr_t)heap_head != heap_start) {
+        return -1;
+    }
+
+    if (!heap_block_size_valid(heap_head)) {
+        return -1;
+    }
+
+    if (heap_head->prev != 0) {
+        return -1;
+    }
+
+    uintptr_t expected_address = heap_start;
+
+    heap_block_t *previous = 0;
+    heap_block_t *current = heap_head;
+
+    uint32_t blocks_checked = 0;
+
+    while (current != 0) {
+
+        /* Protect against corrupted or cyclic linked lists. */
+        blocks_checked++;
+
+        if (blocks_checked > HEAP_MAX_BLOCKS) {
+            return -1;
+        }
+
+        /* Validate the block's location and payload size. */
+        if (!heap_block_size_valid(current)) {
+            return -1;
+        }
+
+        /* Blocks must occupy the heap continuously. */
+        if ((uintptr_t)current != expected_address) {
+            return -1;
+        }
+
+        /* Validate metadata. */
+        if (current->magic != HEAP_BLOCK_MAGIC) {
+            return -1;
+        }
+
+        if (current->is_free > 1u) {
+            return -1;
+        }
+
+        /* Validate backward links. */
+        if (current->prev != previous) {
+            return -1;
+        }
+
+        /*
+         * Adjacent free blocks indicate failed coalescing.
+         * Our allocator should always merge them.
+         */
+        if (previous != 0 &&
+            previous->is_free &&
+            current->is_free) {
+            return -1;
+        }
+
+        /*
+         * Calculate where the next block must begin:
+         *
+         * current header + current payload.
+         */
+        uintptr_t next_address =
+            (uintptr_t)current +
+            sizeof(heap_block_t) +
+            current->size;
+
+        if (next_address > heap_end) {
+            return -1;
+        }
+
+        /* Validate the forward link. */
+        if (current->next != 0) {
+
+            if (!heap_block_address_valid(current->next)) {
+                return -1;
+            }
+
+            if ((uintptr_t)current->next != next_address) {
+                return -1;
+            }
+
+        } else {
+
+            /* The final block must be the recorded tail. */
+            if (current != heap_tail) {
+                return -1;
+            }
+
+            /* The final block must end exactly at heap_end. */
+            if (next_address != heap_end) {
+                return -1;
+            }
+        }
+
+        previous = current;
+        expected_address = next_address;
+        current = current->next;
+    }
+
+    /* Final head/tail and coverage checks. */
+    if (previous != heap_tail) {
+        return -1;
+    }
+
+    if (heap_tail->next != 0) {
+        return -1;
+    }
+
+    if (expected_address != heap_end) {
+        return -1;
+    }
+
+    return 0;
 }
 
 static int heap_find_free_block(uint32_t size, heap_block_t **result) {
@@ -514,7 +663,7 @@ static heap_block_t *heap_find_block(void *pointer) {
     return found;
 }
 
-void *kmalloc(uint32_t size) {
+static void *kmalloc_unlocked(uint32_t size) {
 
     /* The heap must be initialized before allocation. */
     if (heap_head == 0 || heap_tail == 0) {
@@ -657,7 +806,7 @@ static int heap_merge_with_next(heap_block_t *block) {
 }
 
 
-int kfree(void *pointer) {
+static int kfree_unlocked(void *pointer) {
 
     /* Releasing NULL is a harmless operation. */
     if (pointer == 0) {
@@ -666,7 +815,7 @@ int kfree(void *pointer) {
 
     /* Locate and validate the allocation. */
     heap_block_t *block = heap_find_block(pointer);
-
+    
     if (block == 0) {
         return -1;
     }
@@ -688,22 +837,75 @@ int kfree(void *pointer) {
      */
     int merge_status = heap_merge_with_next(block);
 
-    if (merge_status < 0) {
-        return -1;
-    }
+   	if (merge_status < 0) {
+   	    return -1;
+   	}
 
     /*
      * Then merge with the previous block, if it is free.
      * The previous block absorbs the current block.
      */
-    if (block->prev != 0) {
-
-        merge_status = heap_merge_with_next(block->prev);
-
+    if (block->prev != 0 && block->prev->is_free == 1) {
+    
+        heap_block_t *previous = block->prev;
+        
+        merge_status = heap_merge_with_next(previous);
+    
         if (merge_status < 0) {
             return -1;
         }
+    
+        block = previous;
     }
 
     return 0;
+}
+
+/* Public heap initialization with interrupt protection. */
+int heap_init(void) {
+
+    uint32_t interrupt_state = cpu_save_interrupt_state();
+
+    int result = heap_init_unlocked();
+
+    cpu_restore_interrupt_state(interrupt_state);
+
+    return result;
+}
+
+
+/* Public heap allocation with interrupt protection. */
+void *kmalloc(uint32_t size) {
+
+    uint32_t interrupt_state = cpu_save_interrupt_state();
+
+    void *pointer = kmalloc_unlocked(size);
+
+    cpu_restore_interrupt_state(interrupt_state);
+
+    return pointer;
+}
+
+
+/* Public heap deallocation with interrupt protection. */
+int kfree(void *pointer) {
+
+    uint32_t interrupt_state = cpu_save_interrupt_state();
+
+    int result = kfree_unlocked(pointer);
+
+    cpu_restore_interrupt_state(interrupt_state);
+
+    return result;
+}
+
+int heap_validate(void){
+
+    /* Use the same IRQ protection pattern as the other public wrappers. */
+
+    int result = heap_validate_unlocked();
+
+    /* Restore the previous interrupt state. */
+
+    return result;
 }

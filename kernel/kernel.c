@@ -22,6 +22,7 @@
 
 int paging_status = -1;
 int heap_status = -1;
+static int keyboard_status = -1;
 
 static void draw_terminal_header(void) {
 
@@ -46,6 +47,54 @@ static void draw_terminal_header(void) {
         32, 100, framebuffer.width - 64, 1,
         90, 90, 90
     );
+}
+
+    /*
+     * Continue booting after scheduler diagnostics finish.
+     *
+     * This function runs as a normal scheduled task,
+     * so it can safely wait while other tasks execute.
+     */
+static void boot_continuation_task(void){
+    
+        log_info("(BOOT) waiting for scheduler diagnostics");
+    
+        int diagnostic_status;
+        
+        do {
+            diagnostic_status = diagnostics_scheduler_complete();
+        
+            if (diagnostic_status == 0) {
+                scheduler_yield();
+            }
+        
+        } while (diagnostic_status == 0);
+        
+        if (diagnostic_status > 0) {
+            log_info("(BOOT) scheduler diagnostics passed");
+        } else {
+            log_error("(BOOT) scheduler diagnostics failed");
+        }
+    
+        log_info("(BOOT) scheduler diagnostics completed");
+    
+        /* Report keyboard controller initialization. */
+        if (keyboard_status == I8042_OK) {
+            log_info("(DRIVERS) i8042 controller initialized");
+        } else {
+            log_error("(DRIVERS) i8042 controller initialization failed");
+        }
+    
+        /* Register the terminal only after diagnostics. */
+        int terminal_id = scheduler_add_task(terminal_task);
+    
+        if (terminal_id > 0) {
+            log_info("(SCHEDULER) terminal task registered");
+        } else {
+            log_error("(SCHEDULER) terminal task registration failed");
+        }
+    
+        log_info("(BOOT) initialization sequence completed");
 }
 
 void kernel_main(uint32_t magic, uint32_t mbi_addr) {
@@ -108,12 +157,9 @@ void kernel_main(uint32_t magic, uint32_t mbi_addr) {
     /* initialize programmable interval timer (nineth initialization) */
     init_pit();
 
-    /* have our terminal added as a task (not initialization. lies under scheduler) */
-    scheduler_add_task(terminal_task);
-
     /* device drivers (disables or implementes touchpad and inbuild mouse clicks (mostly for laptops)) */
     /* Initialize the keyboard controller. (10th initialization) */
-    int keyboard_status = i8042_init();
+    keyboard_status = i8042_init();
 
     /* Transition to terminal */
     framebuffer_fill_rect(0, 0, framebuffer.width, framebuffer.height, 0, 0, 0);
@@ -169,13 +215,19 @@ void kernel_main(uint32_t magic, uint32_t mbi_addr) {
     /* SCHEDULER, PIT LOGS */
     log_info("(SCHEDULER) initialized");
     log_info("(PIT) initialized");
-    log_info("(SCHEDULER) added terminal as a task.");
-
-    /* device drivers logs */
-    if (keyboard_status == I8042_OK) {
-        log_info("(DRIVERS) i8042 controller initialized");
+    
+    /* Register the dynamic scheduler lifecycle tests. */
+    diagnostics_scheduler();
+    
+    /* Register the task that continues boot after diagnostics. */
+    int boot_task_id = scheduler_add_task(
+        boot_continuation_task
+    );
+    
+    if (boot_task_id > 0) {
+        log_info("(BOOT) continuation task registered");
     } else {
-        log_info("(DRIVERS) i8042 controller initialization failed");
+        log_error("(BOOT) continuation task registration failed");
     }
 
 	/* enable interrupts */
