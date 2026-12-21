@@ -44,4 +44,16 @@ int task_manager_get_info(
 /* Stop a running managed task by scheduler ID. */
 int task_manager_stop(uint32_t scheduler_id);
 
+/* Configure the maximum number of ordinary tasks. */
+int task_manager_set_limit(uint32_t limit);
+
+/* Return the configured task limit. */
+uint32_t task_manager_get_limit(void);
+
+/* Return occupied and reserved task slots. */
+uint32_t task_manager_get_active_count(void);
+
+/* Return the maximum compiled task capacity. */
+uint32_t task_manager_get_maximum(void);
+
 #endif

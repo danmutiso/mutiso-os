@@ -269,3 +269,24 @@ int task_manager_get_info(
 
     return 0;
 }
+
+/* ---------------------------------------------------------
+   TASK CAPACITY MANAGEMENT
+   --------------------------------------------------------- */
+
+int task_manager_set_limit(uint32_t limit)
+{
+    return scheduler_set_task_limit(limit);
+}
+
+
+uint32_t task_manager_get_limit(void)
+{
+    return scheduler_get_task_limit();
+}
+
+
+uint32_t task_manager_get_active_count(void)
+{
+    return scheduler_get_task_count();
+}

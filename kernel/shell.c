@@ -158,6 +158,44 @@ static void shell_task_info(
     console_write("No registered task matches that name.\n");
 }
 
+/* Stop a registered task by its name. */
+static void shell_task_stop(
+    const char *name_start,
+    const char *name_end
+)
+{
+    uint32_t count = task_manager_get_count();
+
+    for (uint32_t i = 0; i < count; i++) {
+
+        managed_task_info_t info;
+
+        if (task_manager_get_info(i, &info) != 0)
+            continue;
+
+        if (!shell_word_equals(name_start, name_end, info.name))
+            continue;
+
+        if (info.scheduler_id == 0) {
+            console_write("Task is not running.\n");
+            return;
+        }
+
+        if (task_manager_stop(info.scheduler_id) != 0) {
+            console_write("Could not stop task.\n");
+            return;
+        }
+
+        console_write("Termination requested: ");
+        console_write(info.name);
+        console_write("\n");
+
+        return;
+    }
+
+    console_write("No registered task matches that name.\n");
+}
+
 /* Handle the tsk command and its subcommands. */
 static void shell_execute_task_command(const char *arguments)
 {
@@ -267,11 +305,37 @@ static void shell_execute_task_command(const char *arguments)
         console_write(id_buffer);
         console_write(")\n");
     }
+        /* tsk stop <name> */
+    else if (shell_word_equals(operation, operation_end, "stop")) {
 
+        if (*parameters == '\0') {
+            console_write("Usage: tsk stop <name>\n");
+            return;
+        }
+
+        const char *name_end = parameters;
+
+        while (*name_end && !shell_is_space(*name_end))
+            name_end++;
+
+        if (*shell_skip_spaces(name_end) != '\0') {
+            console_write("Please provide one task name.\n");
+            return;
+        }
+
+        uint32_t name_length = (uint32_t)(name_end - parameters);
+
+        if (name_length == 0 || name_length > 31) {
+            console_write("Invalid task name.\n");
+            return;
+        }
+
+        shell_task_stop(parameters, name_end);
+    }
     else {
         console_write("Unknown tsk command.\n");
         console_write(
-            "Usage: tsk list | tsk info <name> | tsk start <name>\n"
+            "Usage: tsk list | tsk info <name> | tsk start <name> | tsk stop <name>\n"
         );
     }
 }
@@ -305,6 +369,7 @@ void shell_execute(const char *input)
         console_write("          tsk list\n");
         console_write("          tsk info <name>\n");
         console_write("          tsk start <name>\n");
+        console_write("          tsk stop <name>\n");
     }
     else if (shell_word_equals(command, command_end, "clear")) {
 
