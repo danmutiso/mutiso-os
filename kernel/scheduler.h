@@ -34,5 +34,6 @@ __attribute__((noreturn)) void scheduler_exit_current(void);
 task_state_t scheduler_get_task_state(uint32_t id);
 uint32_t scheduler_schedule(uint32_t current_esp);
 void scheduler_yield(void);
+int scheduler_terminate_task(uint32_t id);
 
 #endif

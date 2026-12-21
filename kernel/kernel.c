@@ -19,6 +19,8 @@
 #include "diagnostics.h"
 #include "../drivers/log.h"
 #include "../memory/heap.h"
+#include "../tasks/task_manager.h"
+#include "../tasks/tasks.h"
 
 int paging_status = -1;
 int heap_status = -1;
@@ -83,6 +85,15 @@ static void boot_continuation_task(void){
             log_info("(DRIVERS) i8042 controller initialized");
         } else {
             log_error("(DRIVERS) i8042 controller initialization failed");
+        }
+
+        /* Start the core system dashboard automatically. */
+        int dashboard_id = task_manager_start("dashboard");
+        
+        if (dashboard_id > 0) {
+            log_info("(DASHBOARD) core dashboard started");
+        } else {
+            log_error("(DASHBOARD) core dashboard startup failed");
         }
     
         /* Register the terminal only after diagnostics. */
@@ -170,6 +181,9 @@ void kernel_main(uint32_t magic, uint32_t mbi_addr) {
 
     /* Initialize terminal below header (11th initialization) */
     console_init();
+
+    /* start our task manager in tasks directory */
+    task_manager_init();
     
 	/* Draw system dashboard after paging activation. */
 	diagnostics_draw_dashboard(pmm_status);
@@ -228,6 +242,12 @@ void kernel_main(uint32_t magic, uint32_t mbi_addr) {
         log_info("(BOOT) continuation task registered");
     } else {
         log_error("(BOOT) continuation task registration failed");
+    }
+
+    if (tasks_register_builtins() == 0) {
+        log_info("(TASK MANAGER) built-in tasks registered");
+    } else {
+        log_error("(TASK MANAGER) built-in task registration failed");
     }
 
 	/* enable interrupts */

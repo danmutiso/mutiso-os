@@ -222,6 +222,31 @@ static int scheduler_retire_task(task_t *task)
     return 0;
 }
 
+/*
+ * Remove terminated tasks that are not currently executing.
+ *
+ * Their stacks are safe to reclaim because execution
+ * is already running on another task's stack.
+ */
+static void scheduler_collect_terminated(void)
+{
+    task_t *task = task_head;
+
+    while (task != 0) {
+
+        task_t *next = task->next;
+
+        if (task != current_task &&
+            task->state == TASK_TERMINATED) {
+
+            if (scheduler_retire_task(task)) {
+                task_list_remove(task);
+            }
+        }
+
+        task = next;
+    }
+}
 
 /*
  * Reclaim retired tasks after execution has moved
@@ -537,6 +562,48 @@ task_state_t scheduler_get_task_state(uint32_t id)
     return TASK_UNUSED;
 }
 
+/* ---------------------------------------------------------
+   TERMINATE TASK BY ID
+   --------------------------------------------------------- */
+
+int scheduler_terminate_task(uint32_t id)
+{
+    if (id == 0) {
+        return -1;
+    }
+
+    uint32_t flags = cpu_save_interrupt_state();
+
+    task_t *task = task_head;
+
+    while (task != 0) {
+
+        if (task->id == id) {
+
+            /*
+             * Never terminate the currently executing task
+             * through this API.
+             */
+            if (task == current_task ||
+                task->state == TASK_TERMINATED) {
+
+                cpu_restore_interrupt_state(flags);
+                return -1;
+            }
+
+            task->state = TASK_TERMINATED;
+
+            cpu_restore_interrupt_state(flags);
+            return 0;
+        }
+
+        task = task->next;
+    }
+
+    cpu_restore_interrupt_state(flags);
+
+    return -1;
+}
 
 /* ---------------------------------------------------------
    TERMINATE CURRENT TASK
@@ -650,7 +717,7 @@ uint32_t scheduler_schedule(uint32_t current_esp)
      */
 
     scheduler_reap_retired();
-
+    scheduler_collect_terminated();
 
     task_t *start = 0;
 

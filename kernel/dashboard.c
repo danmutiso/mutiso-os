@@ -93,7 +93,7 @@ void dashboard_draw(const dashboard_metric_t *metrics,uint32_t metric_count){
             continue;
 
         /* Move to the next row if this metric will not fit. */
-        if(item_width > right_limit - x) {
+        if (x > right_limit || item_width > right_limit - x) {
             x = DASHBOARD_X;
             y += DASHBOARD_ROW_GAP;
         }
