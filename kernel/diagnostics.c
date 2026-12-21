@@ -975,6 +975,45 @@ void diagnostics_heap(void){
         return;
     }
 
+
+    /* -----------------------------------------------------
+       10. HEAP STATISTICS
+       ----------------------------------------------------- */
+
+    heap_stats_t stats;
+
+    /* NULL output pointer must be rejected. */
+    if (heap_get_stats(0) == -1) {
+        log_info("(HEAP TEST) NULL statistics pointer rejection passed");
+    } else {
+        log_error("(HEAP TEST) NULL statistics pointer rejection failed");
+        return;
+    }
+
+    if (heap_get_stats(&stats) != 0) {
+        log_error("(HEAP TEST) statistics retrieval failed");
+        return;
+    }
+
+    /* Display the measured heap statistics. */
+    log_info("(HEAP TEST) heap statistics:");
+
+    log_u32("Heap capacity (bytes): ", stats.capacity);
+    log_u32("Allocated payload (bytes): ", stats.allocated_bytes);
+    log_u32("Free payload (bytes): ", stats.free_bytes);
+    log_u32("Largest free block (bytes): ", stats.largest_free_block);
+
+    /* Check that the reported values are consistent. */
+    if (stats.capacity == 0 ||
+        stats.allocated_bytes + stats.free_bytes > stats.capacity ||
+        stats.largest_free_block > stats.free_bytes) {
+
+        log_error("(HEAP TEST) statistics consistency failed");
+        return;
+    }
+
+    log_info("(HEAP TEST) statistics consistency passed");
+
     log_info("(HEAP TEST) all heap diagnostics completed");
 }
 

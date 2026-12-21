@@ -901,11 +901,57 @@ int kfree(void *pointer) {
 
 int heap_validate(void){
 
-    /* Use the same IRQ protection pattern as the other public wrappers. */
+    uint32_t interrupt_state = cpu_save_interrupt_state();
 
     int result = heap_validate_unlocked();
 
-    /* Restore the previous interrupt state. */
+    cpu_restore_interrupt_state(interrupt_state);
 
     return result;
+}
+
+/* Public heap statistics with interrupt protection. */
+int heap_get_stats(heap_stats_t *stats){
+
+    if (stats == 0) {
+        return -1;
+    }
+
+    uint32_t interrupt_state = cpu_save_interrupt_state();
+
+    /* Refuse to report statistics from a corrupted heap. */
+    if (heap_validate_unlocked() != 0) {
+        cpu_restore_interrupt_state(interrupt_state);
+        return -1;
+    }
+
+    heap_stats_t result = {0};
+
+    result.capacity = heap_capacity;
+
+    heap_block_t *current = heap_head;
+
+    while (current != 0) {
+
+        if (current->is_free) {
+
+            result.free_bytes += current->size;
+
+            if (current->size > result.largest_free_block) {
+                result.largest_free_block = current->size;
+            }
+
+        } else {
+
+            result.allocated_bytes += current->size;
+        }
+
+        current = current->next;
+    }
+
+    *stats = result;
+
+    cpu_restore_interrupt_state(interrupt_state);
+
+    return 0;
 }
