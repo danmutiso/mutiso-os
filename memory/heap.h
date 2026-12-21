@@ -9,6 +9,7 @@ typedef struct {
     uint32_t allocated_bytes;
     uint32_t free_bytes;
     uint32_t largest_free_block;
+    uint32_t expandable_bytes;
 } heap_stats_t;
 
 /* Initialise the kernel heap. */

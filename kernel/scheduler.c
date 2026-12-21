@@ -1,11 +1,9 @@
-#include <stdint.h>
-
 #include "scheduler.h"
 #include "../memory/heap.h"
 #include "../memory/cpu.h"
 
-#define MAX_USER_TASKS 4u
-#define STACK_SIZE     4096u
+#define STACK_SIZE          4096u
+#define TASK_MEMORY_BUDGET  8192u
 
 /* Permanent idle task resources. */
 static task_t idle_task_tcb;
@@ -20,13 +18,12 @@ static task_t *task_tail = 0;
 /* Currently executing task. */
 static task_t *current_task = 0;
 
-/*
- * Terminated tasks awaiting memory reclamation.
- * Capacity matches MAX_USER_TASKS.
- */
-static task_t *retired_tasks[MAX_USER_TASKS] = {0};
+static task_t *retired_tasks[MAX_TASK_SLOTS] = {0};
 
-/* Includes active tasks and outstanding allocations. */
+/* Configurable ordinary-task capacity. */
+static uint32_t task_limit = DEFAULT_TASK_LIMIT;
+
+/* Active, retired and currently reserved task slots. */
 static uint32_t task_count = 0;
 
 static uint32_t next_task_id = 1;
@@ -151,7 +148,7 @@ static int task_id_in_use(uint32_t id){
     }
 
     /* Check tasks waiting for reclamation. */
-    for (uint32_t i = 0; i < MAX_USER_TASKS; i++) {
+    for (uint32_t i = 0; i < MAX_TASK_SLOTS; i++) {
         if (retired_tasks[i] != 0 &&
             retired_tasks[i]->id == id) {
             return 1;
@@ -179,7 +176,7 @@ static int task_id_in_use(uint32_t id){
 
 static uint32_t allocate_task_id(void)
 {
-    for (uint32_t attempt = 0; attempt < MAX_USER_TASKS + 2u; attempt++) {
+    for (uint32_t attempt = 0; attempt < MAX_TASK_SLOTS + 2u; attempt++) {
 
         uint32_t id = next_task_id++;
 
@@ -214,7 +211,7 @@ static uint32_t allocate_task_id(void)
  */
 static int scheduler_retire_task(task_t *task)
 {
-    for (uint32_t i = 0; i < MAX_USER_TASKS; i++) {
+    for (uint32_t i = 0; i < MAX_TASK_SLOTS; i++) {
 
         if (retired_tasks[i] == 0) {
             retired_tasks[i] = task;
@@ -235,7 +232,7 @@ static int scheduler_retire_task(task_t *task)
  */
 static void scheduler_reap_retired(void)
 {
-    for (uint32_t i = 0; i < MAX_USER_TASKS; i++) {
+    for (uint32_t i = 0; i < MAX_TASK_SLOTS; i++) {
 
         task_t *dead = retired_tasks[i];
 
@@ -281,11 +278,12 @@ void scheduler_init(void)
     task_tail = 0;
     current_task = 0;
 
-	for (uint32_t i = 0; i < MAX_USER_TASKS; i++) {
+	for (uint32_t i = 0; i < MAX_TASK_SLOTS; i++) {
 	    retired_tasks[i] = 0;
 	}
 
     task_count = 0;
+    task_limit = DEFAULT_TASK_LIMIT;
     next_task_id = 1;
 
     idle_task_tcb.id = 0;
@@ -308,6 +306,102 @@ void scheduler_init(void)
 
 
 /* ---------------------------------------------------------
+   TASK CAPACITY MANAGEMENT
+   --------------------------------------------------------- */
+
+/*
+ * Change the maximum number of ordinary tasks permitted.
+ *
+ * The resource check is an estimate, not a reservation.
+ * Actual task creation must still allocate its TCB and stack.
+ */
+int scheduler_set_task_limit(uint32_t limit){
+
+    uint32_t flags = cpu_save_interrupt_state();
+
+    /* Reject zero and values above the compiled maximum. */
+    if (limit == 0 || limit > MAX_TASK_SLOTS) {
+        cpu_restore_interrupt_state(flags);
+        return -1;
+    }
+
+    /* Never configure fewer slots than currently occupied. */
+    if (limit < task_count) {
+        cpu_restore_interrupt_state(flags);
+        return -1;
+    }
+
+    /*
+     * Increasing capacity requires a resource estimate.
+     * Do not perform heap traversal while holding the
+     * scheduler's interrupt-disabled critical section.
+     */
+    uint32_t previous_limit = task_limit;
+
+    cpu_restore_interrupt_state(flags);
+
+    if (limit > previous_limit) {
+
+        heap_stats_t stats;
+
+        if (heap_get_stats(&stats) != 0) {
+            return -1;
+        }
+
+        uint64_t available_bytes = (uint64_t)stats.free_bytes + (uint64_t)stats.expandable_bytes;
+        uint64_t required_bytes = (uint64_t)(limit - previous_limit) *TASK_MEMORY_BUDGET;
+
+        if (available_bytes < required_bytes) {
+            return -1;
+        }
+    }
+
+    /*
+     * Re-enter the critical section because another task
+     * may have changed the count or limit meanwhile.
+     */
+    flags = cpu_save_interrupt_state();
+
+    if (task_limit != previous_limit || limit < task_count) {
+        cpu_restore_interrupt_state(flags);
+        return -1;
+    }
+
+    task_limit = limit;
+
+    cpu_restore_interrupt_state(flags);
+
+    return 0;
+}
+
+
+/* Return the currently configured task limit. */
+uint32_t scheduler_get_task_limit(void)
+{
+    uint32_t flags = cpu_save_interrupt_state();
+
+    uint32_t limit = task_limit;
+
+    cpu_restore_interrupt_state(flags);
+
+    return limit;
+}
+
+
+/* Return occupied and reserved ordinary task slots. */
+uint32_t scheduler_get_task_count(void)
+{
+    uint32_t flags = cpu_save_interrupt_state();
+
+    uint32_t count = task_count;
+
+    cpu_restore_interrupt_state(flags);
+
+    return count;
+}
+
+
+/* ---------------------------------------------------------
    ADD A TASK
    --------------------------------------------------------- */
 
@@ -321,7 +415,7 @@ int scheduler_add_task(void (*entry)(void))
     uint32_t flags = cpu_save_interrupt_state();
 
     /* Reserve one ordinary task position. */
-    if (task_count >= MAX_USER_TASKS) {
+    if (task_count >= task_limit) {
         cpu_restore_interrupt_state(flags);
         return -1;
     }
@@ -414,7 +508,7 @@ task_state_t scheduler_get_task_state(uint32_t id)
     }
 
 	/* Check tasks waiting for reclamation. */
-	for (uint32_t i = 0; i < MAX_USER_TASKS; i++) {
+	for (uint32_t i = 0; i < MAX_TASK_SLOTS; i++) {
 	
 	    if (retired_tasks[i] != 0 &&
 	        retired_tasks[i]->id == id) {

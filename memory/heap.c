@@ -911,6 +911,7 @@ int heap_validate(void){
 }
 
 /* Public heap statistics with interrupt protection. */
+/* Public heap statistics with interrupt protection. */
 int heap_get_stats(heap_stats_t *stats){
 
     if (stats == 0) {
@@ -947,6 +948,66 @@ int heap_get_stats(heap_stats_t *stats){
         }
 
         current = current->next;
+    }
+
+    /*
+     * Calculate how much additional heap capacity
+     * can still be mapped.
+     */
+
+    uint32_t remaining_virtual =
+        HEAP_MAX_SIZE - heap_capacity;
+
+    uint32_t remaining_pages =
+        remaining_virtual / PAGE_SIZE;
+
+    /*
+     * The heap starts on a 4 MiB boundary.
+     * Its first page table already exists.
+     * Reserve frames conservatively for all possible
+     * additional page tables.
+     */
+
+    uint32_t first_pde =
+        HEAP_START / PAGE_SIZE_4MB;
+
+    uint32_t last_pde =
+        (HEAP_START + HEAP_MAX_SIZE - 1u) /
+        PAGE_SIZE_4MB;
+
+    uint32_t future_page_tables =
+        last_pde - first_pde;
+
+    uint32_t free_frames = pmm_get_free_frames();
+
+    uint32_t usable_frames = 0;
+
+    if (free_frames > future_page_tables) {
+        usable_frames = free_frames - future_page_tables;
+    }
+
+    /*
+     * The heap cannot expand beyond either:
+     * 1. Its remaining virtual capacity.
+     * 2. The available physical frames.
+     */
+
+    uint32_t expandable_pages = remaining_pages;
+
+    if (usable_frames < expandable_pages) {
+        expandable_pages = usable_frames;
+    }
+
+    result.expandable_bytes =
+        expandable_pages * PAGE_SIZE;
+
+    /*
+     * A new free block may require one block header.
+     * Subtract it conservatively from the estimate.
+     */
+
+    if (expandable_pages > 0) {
+        result.expandable_bytes -= sizeof(heap_block_t);
     }
 
     *stats = result;

@@ -1112,10 +1112,70 @@ static void scheduler_test_monitor(void)
     }
 }
 
+/*
+ * Verify scheduler task-capacity configuration.
+ *
+ * Returns 0 on success and -1 on failure.
+ */
+static int scheduler_test_capacity(void)
+{
+    log_info("(SCHEDULER TEST) starting capacity tests");
+
+    /* Verify the initial scheduler state. */
+    if (scheduler_get_task_limit() != DEFAULT_TASK_LIMIT ||
+        scheduler_get_task_count() != 0) {
+
+        log_error("(SCHEDULER TEST) initial capacity failed");
+        return -1;
+    }
+
+    log_info("(SCHEDULER TEST) default capacity passed");
+
+    /* Zero must never be a valid task limit. */
+    if (scheduler_set_task_limit(0) == 0) {
+        log_error("(SCHEDULER TEST) zero limit rejection failed");
+        return -1;
+    }
+
+    /* Reject values above the compiled maximum. */
+    if (scheduler_set_task_limit(MAX_TASK_SLOTS + 1u) == 0) {
+        log_error("(SCHEDULER TEST) maximum limit rejection failed");
+        return -1;
+    }
+
+    log_info("(SCHEDULER TEST) invalid limits rejected");
+
+    /* Test increasing capacity. */
+    if (scheduler_set_task_limit(5) != 0) {
+        log_error("(SCHEDULER TEST) capacity increase failed");
+        return -1;
+    }
+
+    if (scheduler_get_task_limit() != 5) {
+        log_error("(SCHEDULER TEST) capacity increase verification failed");
+        return -1;
+    }
+
+    log_info("(SCHEDULER TEST) capacity increase passed");
+
+    /* Restore the default limit. */
+    if (scheduler_set_task_limit(DEFAULT_TASK_LIMIT) != 0) {
+        log_error("(SCHEDULER TEST) capacity decrease failed");
+        return -1;
+    }
+
+    log_info("(SCHEDULER TEST) capacity decrease passed");
+
+    return 0;
+}
 
 /*
  * Called by kernel_main() before interrupts are enabled.
  * Registers the worker and monitor tasks.
+ */
+/*
+ * Called by kernel_main() before interrupts are enabled.
+ * Tests capacity, then registers lifecycle tasks.
  */
 void diagnostics_scheduler(void)
 {
@@ -1127,41 +1187,65 @@ void diagnostics_scheduler(void)
 
     scheduler_test_result = 0;
 
-    log_info("(SCHEDULER TEST) starting task lifecycle test");
+    log_info("(SCHEDULER TEST) starting scheduler diagnostics");
 
+    /* First verify configurable task capacity. */
+    if (scheduler_test_capacity() != 0) {
+        scheduler_test_result = -1;
+        return;
+    }
+
+    /* Register the worker. */
     int worker_id = scheduler_add_task(
         scheduler_test_worker
     );
 
     if (worker_id <= 0) {
-
         log_error("(SCHEDULER TEST) worker creation failed");
-
         scheduler_test_result = -1;
-
         return;
     }
 
     scheduler_test_worker_id = (uint32_t)worker_id;
 
+    /* Register the monitor. */
     int monitor_id = scheduler_add_task(
         scheduler_test_monitor
     );
 
     if (monitor_id <= 0) {
-
         log_error("(SCHEDULER TEST) monitor creation failed");
-
         scheduler_test_result = -1;
-
         return;
     }
 
     scheduler_test_monitor_id = (uint32_t)monitor_id;
 
     log_info("(SCHEDULER TEST) worker and monitor created");
-}
 
+    /* Two ordinary task slots should now be occupied. */
+    if (scheduler_get_task_count() != 2) {
+        log_error("(SCHEDULER TEST) task count verification failed");
+        scheduler_test_result = -1;
+        return;
+    }
+
+    /* A limit below the occupied count must be rejected. */
+    if (scheduler_set_task_limit(1) == 0) {
+        log_error("(SCHEDULER TEST) occupied capacity rejection failed");
+        scheduler_test_result = -1;
+        return;
+    }
+
+    /* The failed request must not change the existing limit. */
+    if (scheduler_get_task_limit() != DEFAULT_TASK_LIMIT) {
+        log_error("(SCHEDULER TEST) capacity integrity failed");
+        scheduler_test_result = -1;
+        return;
+    }
+
+    log_info("(SCHEDULER TEST) occupied capacity protection passed");
+}
 
 /*
  * Read the current scheduler diagnostic result.
