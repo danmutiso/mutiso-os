@@ -3,30 +3,11 @@
 #include "console.h"
 #include "framebuffer.h"
 #include "font.h"
-#include "../memory/heap.h"
-
-/*
- * One character cell in the terminal's RAM buffer.
- *
- * Each cell stores its character and foreground colour.
- * The background remains black.
- */
-typedef struct {
-    char character;
-    uint8_t red;
-    uint8_t green;
-    uint8_t blue;
-} terminal_cell_t;
 
 /* Console cursor position */
 static uint32_t cursor_x = 0;
 static uint32_t cursor_y = 0;
 static uint8_t console_ready = 0;
-
-/* RAM-backed terminal buffer */
-static terminal_cell_t *terminal_buffer = 0;
-static uint32_t terminal_columns = 0;
-static uint32_t terminal_rows = 0;
 
 /* Terminal layout */
 static uint32_t console_x = 32;
@@ -43,11 +24,6 @@ static uint8_t text_blue  = 220;
 /* Editable input-line state */
 static uint32_t input_rendered_length = 0;
 static uint32_t input_rendered_cursor = 0;
-
-static void console_render_cell_unlocked(uint32_t column, uint32_t row);
-static void console_draw_cursor_unlocked(void);
-
-static uint8_t cursor_visible = 0;
 
 /* Save CPU flags and disable interrupts */
 static inline uint32_t irq_save(void) {
@@ -80,66 +56,21 @@ static inline void irq_restore(uint32_t flags) {
 
 static void console_scroll_unlocked(void)
 {
-    if (!console_ready ||
-    terminal_buffer == 0 ||
-    terminal_columns == 0 ||
-    terminal_rows == 0)
-    return;
+    if (!console_ready)
+        return;
 
-    /*
-     * Move every row up by one character row.
-     * Copy forward because the source is always the next row.
-     */
-    for (uint32_t row = 0; row < terminal_rows - 1; row++) {
-        for (uint32_t column = 0;
-             column < terminal_columns;
-             column++) {
+    framebuffer_scroll_up(
+        console_x,
+        console_y,
+        console_width,
+        console_height,
+        FONT_HEIGHT
+    );
 
-            uint32_t destination =
-                row * terminal_columns + column;
-
-            uint32_t source =
-                (row + 1) * terminal_columns + column;
-
-            terminal_buffer[destination] =
-                terminal_buffer[source];
-        }
-    }
-
-    /* Clear the newly exposed bottom row. */
-    uint32_t last_row = terminal_rows - 1;
-
-    for (uint32_t column = 0;
-         column < terminal_columns;
-         column++) {
-
-        uint32_t index =
-            last_row * terminal_columns + column;
-
-        terminal_buffer[index].character = ' ';
-        terminal_buffer[index].red = text_red;
-        terminal_buffer[index].green = text_green;
-        terminal_buffer[index].blue = text_blue;
-    }
-
-    /* Render the updated terminal contents. */
-    for (uint32_t row = 0; row < terminal_rows; row++) {
-        for (uint32_t column = 0;
-             column < terminal_columns;
-             column++) {
-
-            console_render_cell_unlocked(column, row);
-        }
-    }
-
-    /* Keep the cursor on the bottom row. */
     if (cursor_y >= FONT_HEIGHT)
         cursor_y -= FONT_HEIGHT;
     else
         cursor_y = 0;
-
-    /* Restore the cursor after the framebuffer redraw. */
-    console_draw_cursor_unlocked();
 }
 
 static void console_newline_unlocked(void)
@@ -155,11 +86,8 @@ static void console_newline_unlocked(void)
 }
 
 static void console_backspace_unlocked(void) {
-    if (!console_ready ||
-    terminal_buffer == 0 ||
-    terminal_columns == 0 ||
-    terminal_rows == 0)
-    return;
+    if (!console_ready)
+        return;
 
     /* Nothing to erase at the beginning of the terminal. */
     if (cursor_x == 0 && cursor_y == 0)
@@ -175,26 +103,17 @@ static void console_backspace_unlocked(void) {
             return;
 
         cursor_y -= FONT_HEIGHT;
-        cursor_x = (terminal_columns - 1) * FONT_WIDTH;
+        cursor_x = console_width - FONT_WIDTH;
     }
 
-    /* Find the character cell being erased. */
-    uint32_t column = cursor_x / FONT_WIDTH;
-    uint32_t row = cursor_y / FONT_HEIGHT;
-
-    if (column >= terminal_columns || row >= terminal_rows)
-        return;
-
-    /* Replace the stored character with a blank cell. */
-    uint32_t index = row * terminal_columns + column;
-
-    terminal_buffer[index].character = ' ';
-    terminal_buffer[index].red = text_red;
-    terminal_buffer[index].green = text_green;
-    terminal_buffer[index].blue = text_blue;
-
-    /* Redraw the cell from RAM. */
-    console_render_cell_unlocked(column, row);
+    /* Erase the character at the new cursor position. */
+    framebuffer_fill_rect(
+        console_x + cursor_x,
+        console_y + cursor_y,
+        FONT_WIDTH,
+        FONT_HEIGHT,
+        0, 0, 0
+    );
 }
 
 static void console_move_left_unlocked(void)
@@ -207,75 +126,19 @@ static void console_move_left_unlocked(void)
     }
     else if (cursor_y >= FONT_HEIGHT) {
         cursor_y -= FONT_HEIGHT;
-        cursor_x = (terminal_columns - 1) * FONT_WIDTH;
+        cursor_x = console_width - FONT_WIDTH;
     }
 }
 
 static void console_move_right_unlocked(void)
 {
-    if (!console_ready ||
-        terminal_columns == 0 ||
-        terminal_rows == 0)
+    if (!console_ready)
         return;
 
-    uint32_t column = cursor_x / FONT_WIDTH;
-
-    if (column + 1 >= terminal_columns) {
+    if (cursor_x + FONT_WIDTH > console_width)
         console_newline_unlocked();
-    }
-    else {
-        cursor_x += FONT_WIDTH;
-    }
-}
 
-/*
- * Render one terminal cell from the RAM buffer.
- */
-static void console_render_cell_unlocked(uint32_t column, uint32_t row)
-{
-    if (!console_ready || terminal_buffer == 0 || terminal_columns == 0 || terminal_rows == 0)
-        return;
-
-    if (column >= terminal_columns || row >= terminal_rows)
-        return;
-
-    uint32_t index = row * terminal_columns + column;
-
-    terminal_cell_t *cell = &terminal_buffer[index];
-
-    framebuffer_draw_char(
-        console_x + column * FONT_WIDTH,
-        console_y + row * FONT_HEIGHT,
-        cell->character,
-        cell->red,
-        cell->green,
-        cell->blue
-    );
-}
-
-/*
- * Draw the cursor as a display-only overlay.
- */
-static void console_draw_cursor_unlocked(void)
-{
-    if (!console_ready || !cursor_visible)
-        return;
-
-    uint32_t column = cursor_x / FONT_WIDTH;
-    uint32_t row = cursor_y / FONT_HEIGHT;
-
-    if (column >= terminal_columns || row >= terminal_rows)
-        return;
-
-    framebuffer_fill_rect(
-        console_x + cursor_x,
-        console_y + cursor_y + FONT_HEIGHT - 2,
-        FONT_WIDTH,
-        2,
-        80,
-        180,
-        120
-    );
+    cursor_x += FONT_WIDTH;
 }
 
 static void console_putc_unlocked(char c)
@@ -291,20 +154,14 @@ static void console_putc_unlocked(char c)
     if (cursor_x + FONT_WIDTH > console_width)
         console_newline_unlocked();
 
-    uint32_t column = cursor_x / FONT_WIDTH;
-    uint32_t row = cursor_y / FONT_HEIGHT;
-
-    if (column >= terminal_columns || row >= terminal_rows)
-        return;
-
-    uint32_t index = row * terminal_columns + column;
-
-    terminal_buffer[index].character = c;
-    terminal_buffer[index].red = text_red;
-    terminal_buffer[index].green = text_green;
-    terminal_buffer[index].blue = text_blue;
-
-    console_render_cell_unlocked(column, row);
+    framebuffer_draw_char(
+        console_x + cursor_x,
+        console_y + cursor_y,
+        c,
+        text_red,
+        text_green,
+        text_blue
+    );
 
     cursor_x += FONT_WIDTH;
 }
@@ -331,40 +188,6 @@ void console_init(void) {
 
     console_width = framebuffer.width - console_x;
     console_height = framebuffer.height - console_y;
-
-        /* Calculate the terminal's character-cell dimensions. */
-    terminal_columns = console_width / FONT_WIDTH;
-    terminal_rows = console_height / FONT_HEIGHT;
-
-    /* Validate the allocation size against integer overflow. */
-    if (terminal_rows == 0 ||
-        terminal_columns == 0 ||
-        terminal_columns > 0xFFFFFFFFu / terminal_rows) {
-        return;
-    }
-
-    uint32_t cell_count = terminal_columns * terminal_rows;
-
-    if (cell_count > 0xFFFFFFFFu / sizeof(terminal_cell_t)) {
-        return;
-    }
-
-    /* Allocate RAM for every terminal cell. */
-    terminal_buffer = kmalloc(
-        cell_count * sizeof(terminal_cell_t)
-    );
-
-    if (terminal_buffer == 0) {
-        return;
-    }
-
-    /* Initialize every cell as a blank character. */
-    for (uint32_t i = 0; i < cell_count; i++) {
-        terminal_buffer[i].character = ' ';
-        terminal_buffer[i].red = text_red;
-        terminal_buffer[i].green = text_green;
-        terminal_buffer[i].blue = text_blue;
-    }
 
     cursor_x = 0;
     cursor_y = 0;
@@ -443,23 +266,10 @@ void console_write_colored(
     irq_restore(flags);
 }
 
-void console_clear(void)
-{
+void console_clear(void) {
     uint32_t flags = irq_save();
 
     if (console_ready) {
-        if (terminal_buffer != 0) {
-            uint32_t cell_count =
-                terminal_columns * terminal_rows;
-
-            for (uint32_t i = 0; i < cell_count; i++) {
-                terminal_buffer[i].character = ' ';
-                terminal_buffer[i].red = text_red;
-                terminal_buffer[i].green = text_green;
-                terminal_buffer[i].blue = text_blue;
-            }
-        }
-
         framebuffer_fill_rect(
             console_x,
             console_y,
@@ -470,12 +280,6 @@ void console_clear(void)
 
         cursor_x = 0;
         cursor_y = 0;
-
-        input_rendered_length = 0;
-        input_rendered_cursor = 0;
-
-        /* Restore the cursor if it was visible. */
-        console_draw_cursor_unlocked();
     }
 
     irq_restore(flags);
@@ -499,17 +303,20 @@ void console_cursor_set_visible(int visible)
     uint32_t flags = irq_save();
 
     if (console_ready) {
-        if (visible) {
-            cursor_visible = 1;
-            console_draw_cursor_unlocked();
-        }
-        else {
-            cursor_visible = 0;
+        uint8_t red = visible ? 80 : 0;
+        uint8_t green = visible ? 180 : 0;
+        uint8_t blue = visible ? 120 : 0;
 
-            uint32_t column = cursor_x / FONT_WIDTH;
-            uint32_t row = cursor_y / FONT_HEIGHT;
-
-            console_render_cell_unlocked(column, row);
+        if (cursor_x + FONT_WIDTH <= console_width && cursor_y + FONT_HEIGHT <= console_height) {
+            framebuffer_fill_rect(
+                console_x + cursor_x,
+                console_y + cursor_y + FONT_HEIGHT - 2,
+                FONT_WIDTH,
+                2,
+                red,
+                green,
+                blue
+            );
         }
     }
 
