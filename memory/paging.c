@@ -16,6 +16,24 @@ static uint32_t *page_directory;
 static int pse_supported;
 static int paging_active;
 
+/*
+ * Track mappings created through the MMIO interface.
+ * Physical device memory is never owned by the PMM.
+ */
+#define MMIO_MAX_MAPPINGS 16u
+
+typedef struct {
+    uint32_t virtual_address;
+    uint32_t physical_address;
+    uint32_t size;
+    uint32_t mapped_virtual_base;
+    uint32_t mapped_size;
+    uint32_t page_count;
+    uint8_t active;
+} mmio_mapping_t;
+
+static mmio_mapping_t mmio_mappings[MMIO_MAX_MAPPINGS];
+
 /* enable pse if its supported */
 static int paging_enable_pse(void){
 
@@ -529,8 +547,279 @@ static int paging_map_framebuffer(void){
     return 0;
 }
 
-int paging_init(void)
+/*
+ * Verify that PAT entry 3 is configured as UC.
+ *
+ * With PCD=1 and PWT=1, a 4 KiB page selects
+ * PAT entry 3 when the PAT bit is zero.
+ */
+static int paging_mmio_pat_ready(void)
 {
+    if (!cpu_supports_pat()) {
+        return 0;
+    }
+
+    uint32_t low;
+    uint32_t high;
+
+    cpu_read_msr(0x277u, &low, &high);
+
+    uint64_t pat =
+        ((uint64_t)high << 32) | low;
+
+    uint32_t entry =
+        (uint32_t)((pat >> 24) & 0xFFu);
+
+    return entry == 0;
+}
+
+/*
+ * Map a physical device-memory range into virtual memory.
+ *
+ * Both addresses identify the first byte of the requested
+ * range and must have matching page offsets.
+ *
+ * The returned address is the exact virtual address
+ * corresponding to physical_address.
+ */
+int paging_map_mmio(uint32_t virtual_address,uint32_t physical_address,uint32_t size,uint32_t *mapped_address){
+
+    if (mapped_address == NULL || size == 0) {
+        return -1;
+    }
+
+    if (!paging_active || !paging_mmio_pat_ready()) {
+        return -1;
+    }
+
+    /* The first byte must have matching page offsets. */
+    uint32_t offset = physical_address & (PAGE_SIZE - 1u);
+
+    if ((virtual_address & (PAGE_SIZE - 1u)) != offset) {
+        return -1;
+    }
+
+    uint64_t physical_end =
+        (uint64_t)physical_address + size;
+
+    if (physical_end > 0x100000000ULL ||
+        physical_end <= physical_address) {
+        return -1;
+    }
+
+    uint64_t virtual_end =
+        (uint64_t)virtual_address + size;
+
+    if (virtual_end > RECURSIVE_PAGE_TABLES ||
+        virtual_end <= virtual_address) {
+        return -1;
+    }
+
+    uint32_t virtual_base =
+        virtual_address & PAGE_ADDRESS_MASK;
+
+    uint32_t physical_base =
+        physical_address & PAGE_ADDRESS_MASK;
+
+    uint64_t span =
+        (uint64_t)offset + size;
+
+    uint64_t aligned_size =
+        (span + PAGE_SIZE - 1u) &
+        ~((uint64_t)PAGE_SIZE - 1u);
+
+    if (aligned_size == 0 ||
+        aligned_size > 0xFFFFFFFFULL) {
+        return -1;
+    }
+
+    uint32_t mapped_size = (uint32_t)aligned_size;
+
+    uint32_t page_count = mapped_size / PAGE_SIZE;
+
+    uint64_t virtual_mapping_end =
+        (uint64_t)virtual_base + mapped_size;
+
+    if (virtual_mapping_end > RECURSIVE_PAGE_TABLES ||
+        virtual_mapping_end > 0x100000000ULL) {
+        return -1;
+    }
+
+    /* Find a free registry entry. */
+    uint32_t slot = MMIO_MAX_MAPPINGS;
+
+    for (uint32_t i = 0; i < MMIO_MAX_MAPPINGS; i++) {
+        if (!mmio_mappings[i].active) {
+            slot = i;
+            break;
+        }
+    }
+
+    if (slot == MMIO_MAX_MAPPINGS) {
+        return -1;
+    }
+
+    /*
+     * Preflight every virtual page.
+     * Never overwrite an existing mapping.
+     */
+    for (uint32_t i = 0; i < page_count; i++) {
+
+        uint32_t address =
+            virtual_base + (i * PAGE_SIZE);
+
+        uint32_t existing_physical;
+
+        if (paging_get_physical_address(
+                address,
+                &existing_physical
+            ) == 0) {
+            return -1;
+        }
+    }
+
+    /*
+     * Map the range using uncached PAT entry 3.
+     */
+    uint32_t mapped_pages = 0;
+
+    for (uint32_t i = 0; i < page_count; i++) {
+
+        uint32_t virtual_page =
+            virtual_base + (i * PAGE_SIZE);
+
+        uint32_t physical_page =
+            physical_base + (i * PAGE_SIZE);
+
+        if (paging_map_page(
+                virtual_page,
+                physical_page,
+                PAGE_WRITABLE | PAGE_CACHE_DISABLE |
+                PAGE_WRITE_THROUGH
+            ) != 0) {
+
+            /* Roll back pages created by this operation. */
+            while (mapped_pages > 0) {
+                mapped_pages--;
+
+                paging_unmap_page(
+                    virtual_base + (mapped_pages * PAGE_SIZE)
+                );
+            }
+
+            return -1;
+        }
+
+        mapped_pages++;
+    }
+
+    /* Register ownership only after all pages succeed. */
+    mmio_mappings[slot].virtual_address = virtual_address;
+    mmio_mappings[slot].physical_address = physical_address;
+    mmio_mappings[slot].size = size;
+    mmio_mappings[slot].mapped_virtual_base = virtual_base;
+    mmio_mappings[slot].mapped_size = mapped_size;
+    mmio_mappings[slot].page_count = page_count;
+    mmio_mappings[slot].active = 1;
+
+    *mapped_address = virtual_address;
+
+    return 0;
+}
+
+/*
+ * Unmap an exact range previously registered by
+ * paging_map_mmio().
+ */
+int paging_unmap_mmio(uint32_t mapped_address,uint32_t size){
+    
+    if (size == 0 || !paging_active) {
+        return -1;
+    }
+
+    for (uint32_t i = 0; i < MMIO_MAX_MAPPINGS; i++) {
+
+        mmio_mapping_t *mapping = &mmio_mappings[i];
+
+        if (!mapping->active) {
+            continue;
+        }
+
+        if (mapping->virtual_address != mapped_address ||
+            mapping->size != size) {
+            continue;
+        }
+
+        /*
+         * Verify every page before removing any mapping.
+         */
+        uint32_t expected_flags =
+            PAGE_PRESENT |
+            PAGE_WRITABLE |
+            PAGE_CACHE_DISABLE |
+            PAGE_WRITE_THROUGH;
+
+        for (uint32_t page = 0;
+             page < mapping->page_count;
+             page++) {
+
+            uint32_t address =
+                mapping->mapped_virtual_base +
+                (page * PAGE_SIZE);
+
+            uint32_t physical_address;
+            uint32_t flags;
+
+            if (paging_get_physical_address(
+                    address,
+                    &physical_address
+                ) != 0) {
+                return -1;
+            }
+
+            if (paging_get_page_flags(address, &flags) != 0) {
+                return -1;
+            }
+
+            uint32_t physical_base =
+                mapping->physical_address & PAGE_ADDRESS_MASK;
+
+            uint32_t expected_physical =
+                physical_base + (page * PAGE_SIZE);
+
+            if (physical_address != expected_physical ||
+                flags != expected_flags) {
+                return -1;
+            }
+        }
+
+        /*
+         * All pages passed verification.
+         * Remove only the virtual mappings.
+         */
+        for (uint32_t page = 0;
+             page < mapping->page_count;
+             page++) {
+
+            uint32_t address =
+                mapping->mapped_virtual_base +
+                (page * PAGE_SIZE);
+
+            if (paging_unmap_page(address) != 0) {
+                return -1;
+            }
+        }
+
+        mapping->active = 0;
+
+        return 0;
+    }
+
+    return -1;
+}
+
+int paging_init(void){
+
     /* Get the PSE support status. */
     pse_supported = cpu_supports_pse();
 

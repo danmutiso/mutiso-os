@@ -296,7 +296,7 @@ void kernel_main(uint32_t magic, uint32_t mbi_addr) {
     diagnostics_pmm(pmm_status);
 
     /* Inspect CPU memory-type configuration. */
-    diagnostics_cpu_memory_types();
+    //diagnostics_cpu_memory_types();
     
     /* paging and virtual memory logs */
     if (paging_status == 0) {
@@ -346,6 +346,9 @@ void kernel_main(uint32_t magic, uint32_t mbi_addr) {
 
     /* Discover PCI hardware while interrupts remain disabled. */
     pci_detect_intel_gpu();
+
+    /* Inspect CPU memory-type configuration. */
+    diagnostics_cpu_memory_types();
 
 	/* enable interrupts */
 	log_info("(INTERRUPTS) enabling kernel interrupts .....");

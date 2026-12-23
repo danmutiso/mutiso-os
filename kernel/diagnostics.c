@@ -1411,6 +1411,45 @@ void diagnostics_cpu_memory_types(void){
 
         log_hex64("(MTRR) IA32_MTRR_DEF_TYPE: ", default_type);
 
+                /*
+         * Inspect variable MTRR ranges.
+         * Each range has a base and mask register.
+         */
+        uint32_t variable_count = mtrr_cap & 0xFFu;
+
+        log_info("(MTRR) inspecting variable ranges");
+
+        for (uint32_t i = 0; i < variable_count; i++) {
+
+            uint32_t base_msr = 0x200u + (i * 2u);
+            uint32_t mask_msr = base_msr + 1u;
+
+            uint32_t base_low;
+            uint32_t base_high;
+
+            uint32_t mask_low;
+            uint32_t mask_high;
+
+            cpu_read_msr(base_msr, &base_low, &base_high);
+            cpu_read_msr(mask_msr, &mask_low, &mask_high);
+
+            uint64_t base =
+                ((uint64_t)base_high << 32) | base_low;
+
+            uint64_t mask =
+                ((uint64_t)mask_high << 32) | mask_low;
+
+            log_u32("(MTRR) variable range: ", i);
+            log_hex64("(MTRR) base: ", base);
+            log_hex64("(MTRR) mask: ", mask);
+
+            if (mask_low & (1u << 11)) {
+                log_info("(MTRR) range enabled");
+            } else {
+                log_info("(MTRR) range disabled");
+            }
+        }
+
         log_info(
             diagnostics_memory_type_name(low & 0xFFu)
         );

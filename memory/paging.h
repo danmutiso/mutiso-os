@@ -34,4 +34,20 @@ int paging_unmap_page(uint32_t virtual_address);
 int paging_get_physical_address(uint32_t virtual_address, uint32_t *physical_address);
 int paging_get_page_flags(uint32_t virtual_address, uint32_t *flags);
 
+/*
+ * Map device memory using an uncached PAT configuration.
+ *
+ * virtual_address: requested virtual address
+ * physical_address: device physical address
+ * size: requested byte count
+ * mapped_address: returned virtual address, including
+ *                 the original physical page offset
+ */
+int paging_map_mmio(uint32_t virtual_address,uint32_t physical_address,uint32_t size,uint32_t *mapped_address);
+
+/*
+ * Remove a mapping previously created by paging_map_mmio().
+ */
+int paging_unmap_mmio(uint32_t mapped_address,uint32_t size);
+
 #endif
