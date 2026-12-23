@@ -77,17 +77,56 @@ static inline void irq_restore(uint32_t flags) {
 
 static void console_scroll_unlocked(void)
 {
-    if (!console_ready)
+    if (!console_ready || terminal_buffer == 0)
         return;
 
-    framebuffer_scroll_up(
-        console_x,
-        console_y,
-        console_width,
-        console_height,
-        FONT_HEIGHT
-    );
+    /*
+     * Move every row up by one character row.
+     * Copy forward because the source is always the next row.
+     */
+    for (uint32_t row = 0; row < terminal_rows - 1; row++) {
+        for (uint32_t column = 0;
+             column < terminal_columns;
+             column++) {
 
+            uint32_t destination =
+                row * terminal_columns + column;
+
+            uint32_t source =
+                (row + 1) * terminal_columns + column;
+
+            terminal_buffer[destination] =
+                terminal_buffer[source];
+        }
+    }
+
+    /* Clear the newly exposed bottom row. */
+    uint32_t last_row = terminal_rows - 1;
+
+    for (uint32_t column = 0;
+         column < terminal_columns;
+         column++) {
+
+        uint32_t index =
+            last_row * terminal_columns + column;
+
+        terminal_buffer[index].character = ' ';
+        terminal_buffer[index].red = text_red;
+        terminal_buffer[index].green = text_green;
+        terminal_buffer[index].blue = text_blue;
+    }
+
+    /* Render the updated terminal contents. */
+    for (uint32_t row = 0; row < terminal_rows; row++) {
+        for (uint32_t column = 0;
+             column < terminal_columns;
+             column++) {
+
+            console_render_cell_unlocked(column, row);
+        }
+    }
+
+    /* Keep the cursor on the bottom row. */
     if (cursor_y >= FONT_HEIGHT)
         cursor_y -= FONT_HEIGHT;
     else
@@ -366,16 +405,30 @@ void console_clear(void) {
     uint32_t flags = irq_save();
 
     if (console_ready) {
-        framebuffer_fill_rect(
-            console_x,
-            console_y,
-            console_width,
-            console_height,
-            0, 0, 0
-        );
+        if (console_ready) {
+            if (terminal_buffer != 0) {
+                uint32_t cell_count =
+                    terminal_columns * terminal_rows;
 
-        cursor_x = 0;
-        cursor_y = 0;
+                for (uint32_t i = 0; i < cell_count; i++) {
+                    terminal_buffer[i].character = ' ';
+                    terminal_buffer[i].red = text_red;
+                    terminal_buffer[i].green = text_green;
+                    terminal_buffer[i].blue = text_blue;
+                }
+            }
+
+            framebuffer_fill_rect(
+                console_x,
+                console_y,
+                console_width,
+                console_height,
+                0, 0, 0
+            );
+
+            cursor_x = 0;
+            cursor_y = 0;
+        }
     }
 
     irq_restore(flags);
