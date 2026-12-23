@@ -154,6 +154,35 @@ static uint32_t *paging_get_page_table(uint32_t directory_index){
     return table;
 }
 
+/*
+ * Return an existing page table without allocating one.
+ *
+ * This helper is intended for inspection and preflight
+ * operations where missing mappings must remain untouched.
+ */
+static uint32_t *paging_get_existing_page_table(uint32_t directory_index){
+    
+    uint32_t *directory = paging_get_directory();
+
+    if (directory == NULL ||
+        directory_index >= 1024 ||
+        directory_index == RECURSIVE_PAGE_DIRECTORY_INDEX) {
+        return NULL;
+    }
+
+    uint32_t pde = directory[directory_index];
+
+    if (!(pde & PAGE_PRESENT) || (pde & PAGE_LARGE)) {
+        return NULL;
+    }
+
+    if (paging_active) {
+        return paging_recursive_table(directory_index);
+    }
+
+    return (uint32_t *)(pde & PAGE_ADDRESS_MASK);
+}
+
 int paging_map_page(uint32_t virtual_address, uint32_t physical_address, uint32_t flags){
 
     /* Both addresses must be aligned to 4 KiB boundaries. */
@@ -352,7 +381,7 @@ int paging_get_physical_address(uint32_t virtual_address, uint32_t *physical_add
     }
 
     /* Obtain the page table. */
-    uint32_t *table = paging_get_page_table(directory_index);
+    uint32_t *table = paging_get_existing_page_table(directory_index);
 
     if (table == NULL) {
         return -1;
@@ -415,7 +444,7 @@ int paging_get_page_flags(uint32_t virtual_address, uint32_t *flags){
     }
 
     /* Obtain the existing page table. */
-    uint32_t *table = paging_get_page_table(directory_index);
+    uint32_t *table = paging_get_existing_page_table(directory_index);
 
     if (table == NULL) {
         return -1;
@@ -660,20 +689,45 @@ int paging_map_mmio(uint32_t virtual_address,uint32_t physical_address,uint32_t 
     }
 
     /*
-     * Preflight every virtual page.
-     * Never overwrite an existing mapping.
-     */
+    * Preflight every virtual page without allocating
+    * page tables or changing existing mappings.
+    */
+    uint32_t *directory = paging_get_directory();
+
+    if (directory == NULL) {
+        return -1;
+    }
+
     for (uint32_t i = 0; i < page_count; i++) {
 
         uint32_t address =
             virtual_base + (i * PAGE_SIZE);
 
-        uint32_t existing_physical;
+        uint32_t directory_index =
+            (address >> 22) & 0x3FFu;
 
-        if (paging_get_physical_address(
-                address,
-                &existing_physical
-            ) == 0) {
+        uint32_t table_index =
+            (address >> 12) & 0x3FFu;
+
+        uint32_t pde = directory[directory_index];
+
+        if (!(pde & PAGE_PRESENT)) {
+            continue;
+        }
+
+        /* Never replace a large-page mapping. */
+        if (pde & PAGE_LARGE) {
+            return -1;
+        }
+
+        uint32_t *table =
+            paging_get_existing_page_table(directory_index);
+
+        if (table == NULL) {
+            return -1;
+        }
+
+        if (table[table_index] & PAGE_PRESENT) {
             return -1;
         }
     }
