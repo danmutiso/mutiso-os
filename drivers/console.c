@@ -480,20 +480,17 @@ void console_cursor_set_visible(int visible)
     uint32_t flags = irq_save();
 
     if (console_ready) {
-        uint8_t red = visible ? 80 : 0;
-        uint8_t green = visible ? 180 : 0;
-        uint8_t blue = visible ? 120 : 0;
+        if (visible) {
+            cursor_visible = 1;
+            console_draw_cursor_unlocked();
+        }
+        else {
+            cursor_visible = 0;
 
-        if (cursor_x + FONT_WIDTH <= console_width && cursor_y + FONT_HEIGHT <= console_height) {
-            framebuffer_fill_rect(
-                console_x + cursor_x,
-                console_y + cursor_y + FONT_HEIGHT - 2,
-                FONT_WIDTH,
-                2,
-                red,
-                green,
-                blue
-            );
+            uint32_t column = cursor_x / FONT_WIDTH;
+            uint32_t row = cursor_y / FONT_HEIGHT;
+
+            console_render_cell_unlocked(column, row);
         }
     }
 
