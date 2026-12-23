@@ -877,6 +877,11 @@ int paging_init(void){
     /* Get the PSE support status. */
     pse_supported = cpu_supports_pse();
 
+    /* Configure framebuffer Write Combining before mapping it. */
+    if (paging_configure_framebuffer_pat() != 0) {
+        return -1;
+    }
+
     /* Allocate one physical frame for the page directory. */
     page_directory_physical = pmm_alloc_frame();
 
@@ -913,6 +918,62 @@ int paging_init(void){
     return 0;
 }
 
+/*
+ * Configure PAT entry 4 as Write Combining for the framebuffer.
+ *
+ * Preserve all other PAT entries. Entry 3 must remain
+ * Uncacheable because the MMIO mapper depends on it.
+ *
+ * This runs before our page tables are activated and
+ * before any mapping selects PAT entry 4.
+ */
+static int paging_configure_framebuffer_pat(void)
+{
+    if (!cpu_supports_pat()) {
+        return -1;
+    }
+
+    uint32_t low;
+    uint32_t high;
+
+    /* Read the current IA32_PAT register. */
+    cpu_read_msr(0x277u, &low, &high);
+
+    /* Verify that PAT entry 3 is still UC. */
+    uint32_t entry3 = (low >> 24) & 0xFFu;
+
+    if (entry3 != 0x00u) {
+        return -1;
+    }
+
+    /* PAT entry 4 occupies bits 39:32. */
+    uint32_t entry4 = high & 0xFFu;
+
+    /* WC has the PAT memory-type encoding 0x01. */
+    if (entry4 != 0x01u) {
+
+        /* Preserve entries 5, 6 and 7. */
+        uint32_t updated_high =
+            (high & 0xFFFFFF00u) | 0x01u;
+
+        /* Update PAT entry 4 only. */
+        cpu_write_msr(0x277u, low, updated_high);
+
+        /* Read back the register to verify the update. */
+        uint32_t verify_low;
+        uint32_t verify_high;
+
+        cpu_read_msr(0x277u, &verify_low, &verify_high);
+
+        if (verify_low != low ||
+            verify_high != updated_high) {
+            return -1;
+        }
+    }
+
+    return 0;
+}
+
 int paging_enable(void){
 
     /* Ensure that the page directory has been initialized. */
@@ -940,3 +1001,4 @@ int paging_enable(void){
 
     return 0;
 }
+
