@@ -71,6 +71,147 @@ static int intel_backlight_read_register(
 }
 
 /*
+ * Read the current PCH PWM frequency and duty values.
+ */
+static int intel_backlight_read_pwm(
+    uint32_t *frequency,
+    uint32_t *duty
+) {
+
+    if (frequency == 0 || duty == 0 ||
+        !intel_backlight_initialized) {
+        return -1;
+    }
+
+    uint32_t data = 0;
+
+    if (intel_backlight_read_register(
+            INTEL_BLC_PWM_PCH_CTL2,
+            &data
+        ) != 0) {
+        return -1;
+    }
+
+    *frequency = (data >> 16) & 0xFFFFu;
+    *duty = data & 0xFFFFu;
+
+    if (*frequency == 0 || *duty > *frequency)
+        return -1;
+
+    return 0;
+}
+
+/*
+ * Return the current PWM duty percentage.
+ */
+int intel_backlight_get_brightness(uint32_t *percentage)
+{
+    if (percentage == 0)
+        return -1;
+
+    uint32_t frequency = 0;
+    uint32_t duty = 0;
+
+    if (intel_backlight_read_pwm(
+            &frequency,
+            &duty
+        ) != 0) {
+        return -1;
+    }
+
+    *percentage =
+        (duty * 100u + frequency / 2u) / frequency;
+
+    return 0;
+}
+
+/*
+ * Set the PCH PWM duty percentage.
+ *
+ * The existing frequency field is preserved.
+ */
+int intel_backlight_set_brightness(uint32_t percentage)
+{
+    if (!intel_backlight_initialized ||
+        percentage < 1 ||
+        percentage > 100) {
+        return -1;
+    }
+
+    uint32_t control = 0;
+
+    if (intel_backlight_read_register(
+            INTEL_BLC_PWM_PCH_CTL1,
+            &control
+        ) != 0) {
+        return -1;
+    }
+
+    /* Do not change duty if the PCH PWM counter is disabled. */
+    if ((control & (1u << 31)) == 0)
+        return -1;
+
+    uint32_t frequency = 0;
+    uint32_t current_duty = 0;
+
+    if (intel_backlight_read_pwm(
+            &frequency,
+            &current_duty
+        ) != 0) {
+        return -1;
+    }
+
+    /* Convert percentage into a PWM duty value. */
+    uint32_t new_duty =
+        (frequency * percentage + 50u) / 100u;
+
+    if (new_duty > frequency)
+        new_duty = frequency;
+
+    /* Read the original register to preserve its frequency. */
+    uint32_t original_data = 0;
+
+    if (intel_backlight_read_register(
+            INTEL_BLC_PWM_PCH_CTL2,
+            &original_data
+        ) != 0) {
+        return -1;
+    }
+
+    uint32_t new_data =
+        (original_data & 0xFFFF0000u) | new_duty;
+
+    /*
+     * Write only the PCH duty/frequency register.
+     * The frequency field remains unchanged.
+     */
+    volatile uint32_t *register_address =
+        (volatile uint32_t *)(uintptr_t)(
+            intel_backlight_mmio_base +
+            INTEL_BLC_PWM_PCH_CTL2
+        );
+
+    *register_address = new_data;
+
+    /* Verify the hardware register accepted the new value. */
+    uint32_t verified_data = 0;
+
+    if (intel_backlight_read_register(
+            INTEL_BLC_PWM_PCH_CTL2,
+            &verified_data
+        ) != 0) {
+        return -1;
+    }
+
+    if ((verified_data >> 16) != frequency ||
+        (verified_data & 0xFFFFu) != new_duty) {
+        return -1;
+    }
+
+    return 0;
+}
+
+/*
  * Inspect the PCH PWM configuration.
  *
  * This function only examines previously read register values.
