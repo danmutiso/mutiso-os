@@ -842,7 +842,7 @@ int paging_unmap_mmio(uint32_t mapped_address,uint32_t size){
                 physical_base + (page * PAGE_SIZE);
 
             if (physical_address != expected_physical ||
-                flags != expected_flags) {
+                (flags & expected_flags) != expected_flags) {
                 return -1;
             }
         }
