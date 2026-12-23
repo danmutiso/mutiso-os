@@ -1,14 +1,32 @@
-
 #include <stdint.h>
 
 #include "console.h"
 #include "framebuffer.h"
 #include "font.h"
+#include "../memory/heap.h"
+
+/*
+ * One character cell in the terminal's RAM buffer.
+ *
+ * Each cell stores its character and foreground colour.
+ * The background remains black.
+ */
+typedef struct {
+    char character;
+    uint8_t red;
+    uint8_t green;
+    uint8_t blue;
+} terminal_cell_t;
 
 /* Console cursor position */
 static uint32_t cursor_x = 0;
 static uint32_t cursor_y = 0;
 static uint8_t console_ready = 0;
+
+/* RAM-backed terminal buffer */
+static terminal_cell_t *terminal_buffer = 0;
+static uint32_t terminal_columns = 0;
+static uint32_t terminal_rows = 0;
 
 /* Terminal layout */
 static uint32_t console_x = 32;
@@ -189,6 +207,40 @@ void console_init(void) {
 
     console_width = framebuffer.width - console_x;
     console_height = framebuffer.height - console_y;
+
+        /* Calculate the terminal's character-cell dimensions. */
+    terminal_columns = console_width / FONT_WIDTH;
+    terminal_rows = console_height / FONT_HEIGHT;
+
+    /* Validate the allocation size against integer overflow. */
+    if (terminal_rows == 0 ||
+        terminal_columns == 0 ||
+        terminal_columns > 0xFFFFFFFFu / terminal_rows) {
+        return;
+    }
+
+    uint32_t cell_count = terminal_columns * terminal_rows;
+
+    if (cell_count > 0xFFFFFFFFu / sizeof(terminal_cell_t)) {
+        return;
+    }
+
+    /* Allocate RAM for every terminal cell. */
+    terminal_buffer = kmalloc(
+        cell_count * sizeof(terminal_cell_t)
+    );
+
+    if (terminal_buffer == 0) {
+        return;
+    }
+
+    /* Initialize every cell as a blank character. */
+    for (uint32_t i = 0; i < cell_count; i++) {
+        terminal_buffer[i].character = ' ';
+        terminal_buffer[i].red = text_red;
+        terminal_buffer[i].green = text_green;
+        terminal_buffer[i].blue = text_blue;
+    }
 
     cursor_x = 0;
     cursor_y = 0;
