@@ -9,6 +9,7 @@
 #include "dashboard.h"
 #include "../memory/heap.h"
 #include "scheduler.h"
+#include "../drivers/pci/pci.h"
 
 /* State used by the controlled page-fault test. */
 static volatile int expected_page_fault = 0;
@@ -1329,17 +1330,180 @@ static const char *diagnostics_memory_type_name(uint32_t type)
     }
 }
 
+/*
+ * Validate an MTRR memory type.
+ */
+static int diagnostics_mtrr_type_valid(uint32_t type)
+{
+    switch (type) {
+        case 0:
+        case 1:
+        case 4:
+        case 5:
+        case 6:
+        case 7:
+            return 1;
 
-/* Inspect PAT and MTRR configuration without modifying either. */
-void diagnostics_cpu_memory_types(void){
-    
+        default:
+            return 0;
+    }
+}
+
+/*
+ * Calculate and validate a variable MTRR range.
+ *
+ * MTRR ranges are power-of-two sized and aligned
+ * to their own size.
+ */
+static int diagnostics_mtrr_range(
+    uint64_t base_value,
+    uint64_t mask_value,
+    uint64_t physical_mask,
+    uint64_t physical_limit,
+    uint64_t *range_base,
+    uint64_t *range_end,
+    uint32_t *memory_type
+)
+{
+    if (range_base == NULL ||
+        range_end == NULL ||
+        memory_type == NULL) {
+        return -1;
+    }
+
+    /* Bit 11 indicates whether the range is enabled. */
+    if (!(mask_value & (1ULL << 11))) {
+        return -1;
+    }
+
+    uint32_t type = (uint32_t)(base_value & 0xFFu);
+
+    if (!diagnostics_mtrr_type_valid(type)) {
+        return -1;
+    }
+
+    uint64_t base_address =
+        base_value & physical_mask;
+
+    uint64_t mask_address =
+        mask_value & physical_mask;
+
+    /*
+     * The inverted mask determines the range size.
+     * MTRR addresses begin at 4 KiB boundaries.
+     */
+    uint64_t range_size =
+        ((~mask_address) & physical_mask) + PAGE_SIZE;
+
+    if (range_size < PAGE_SIZE ||
+        (range_size & (range_size - 1u)) != 0) {
+        return -1;
+    }
+
+    /*
+     * Confirm the mask describes a contiguous range.
+     */
+    uint64_t expected_mask =
+        physical_mask & ~(range_size - 1u);
+
+    if (mask_address != expected_mask) {
+        return -1;
+    }
+
+    /* The base must be aligned to the range size. */
+    if ((base_address & (range_size - 1u)) != 0) {
+        return -1;
+    }
+
+    uint64_t end_address =
+        base_address + range_size;
+
+    if (end_address > physical_limit ||
+        end_address <= base_address) {
+        return -1;
+    }
+
+    *range_base = base_address;
+    *range_end = end_address;
+    *memory_type = type;
+
+    return 0;
+}
+
+/*
+ * Report the intersection between an MTRR range
+ * and a PCI BAR.
+ */
+static void diagnostics_bar_overlap(
+    const char *name,
+    uint64_t bar_base,
+    uint64_t bar_size,
+    uint64_t range_base,
+    uint64_t range_end
+)
+{
+    uint64_t bar_end = bar_base + bar_size;
+
+    log_info(name);
+    log_hex64("(BAR) base: ", bar_base);
+    log_hex64("(BAR) end: ", bar_end);
+
+    uint64_t overlap_start =
+        range_base > bar_base ? range_base : bar_base;
+
+    uint64_t overlap_end =
+        range_end < bar_end ? range_end : bar_end;
+
+    if (overlap_start >= overlap_end) {
+        log_info("(MTRR) no intersection with this BAR");
+        return;
+    }
+
+    log_info("(MTRR) intersects this BAR");
+    log_hex64("(MTRR) intersection start: ", overlap_start);
+    log_hex64("(MTRR) intersection end: ", overlap_end);
+    log_hex64(
+        "(MTRR) intersection size: ",
+        overlap_end - overlap_start
+    );
+}
+
+
+/*
+ * Inspect PAT, MTRRs, physical address width,
+ * and Intel GPU PCI BAR ranges.
+ *
+ * This diagnostic performs read-only inspection.
+ */
+void diagnostics_cpu_memory_types(void)
+{
     uint32_t low;
     uint32_t high;
 
     log_info("(CPU MEMORY) inspecting memory-type configuration");
 
     /*
-     * PAT: IA32_PAT, MSR 0x277.
+     * Determine the physical address width.
+     */
+    uint8_t physical_width = 0;
+
+    if (cpu_get_physical_address_width(&physical_width) != 0) {
+        log_error("(CPU MEMORY) physical address width unavailable");
+        return;
+    }
+
+    log_u32("(CPU MEMORY) physical address width: ", physical_width);
+
+    uint64_t physical_limit = 1ULL << physical_width;
+
+    uint64_t physical_mask =
+        (physical_limit - 1u) & ~((uint64_t)PAGE_SIZE - 1u);
+
+    log_hex64("(CPU MEMORY) physical address limit: ", physical_limit);
+    log_hex64("(CPU MEMORY) physical address mask: ", physical_mask);
+
+    /*
+     * Inspect PAT: IA32_PAT, MSR 0x277.
      */
     if (cpu_supports_pat()) {
 
@@ -1351,9 +1515,6 @@ void diagnostics_cpu_memory_types(void){
         log_info("(PAT) supported");
         log_hex64("(PAT) IA32_PAT: ", pat_value);
 
-        /*
-         * PAT contains eight 8-bit entries.
-         */
         for (uint32_t i = 0; i < 8; i++) {
 
             uint32_t entry =
@@ -1371,102 +1532,192 @@ void diagnostics_cpu_memory_types(void){
         log_warning("(PAT) not supported");
     }
 
+    /*
+     * Inspect MTRR capability.
+     */
+    if (!cpu_supports_mtrr()) {
+        log_warning("(MTRR) not supported");
+        log_info("(CPU MEMORY) inspection completed");
+        return;
+    }
+
+    cpu_read_msr(0xFEu, &low, &high);
+
+    uint64_t mtrr_cap =
+        ((uint64_t)high << 32) | low;
+
+    uint32_t variable_count =
+        (uint32_t)(mtrr_cap & 0xFFu);
+
+    log_info("(MTRR) supported");
+    log_hex64("(MTRR) IA32_MTRRCAP: ", mtrr_cap);
+
+    log_u32("(MTRR) variable range count: ", variable_count);
+    log_u32("(MTRR) fixed ranges supported: ", (low >> 8) & 1u);
+    log_u32("(MTRR) write combining supported: ", (low >> 10) & 1u);
 
     /*
-     * MTRR capability: IA32_MTRRCAP, MSR 0xFE.
+     * Preserve the default type independently.
+     * Do not reuse low after reading variable masks.
      */
-    if (cpu_supports_mtrr()) {
+    uint32_t default_low;
+    uint32_t default_high;
 
-        cpu_read_msr(0xFEu, &low, &high);
+    cpu_read_msr(0x2FFu, &default_low, &default_high);
 
-        uint64_t mtrr_cap =
-            ((uint64_t)high << 32) | low;
+    uint64_t default_type =
+        ((uint64_t)default_high << 32) | default_low;
 
-        log_info("(MTRR) supported");
-        log_hex64("(MTRR) IA32_MTRRCAP: ", mtrr_cap);
+    log_hex64("(MTRR) IA32_MTRR_DEF_TYPE: ", default_type);
 
-        log_u32(
-            "(MTRR) variable range count: ",
-            low & 0xFFu
+    uint32_t default_memory_type =
+        default_low & 0xFFu;
+
+    log_info("(MTRR) default memory type:");
+    log_info(diagnostics_memory_type_name(default_memory_type));
+
+    log_u32(
+        "(MTRR) fixed ranges enabled: ",
+        (default_low >> 10) & 1u
+    );
+
+    log_u32(
+        "(MTRR) MTRRs globally enabled: ",
+        (default_low >> 11) & 1u
+    );
+
+    if (!(default_low & (1u << 11))) {
+        log_warning(
+            "(MTRR) globally disabled; variable ranges are not active"
         );
+    }
 
-        log_u32(
-            "(MTRR) fixed ranges supported: ",
-            (low >> 8) & 1u
-        );
+    /*
+     * Find the Intel GPU.
+     */
+    pci_device_t gpu;
+    pci_bar_t bar0;
+    pci_bar_t bar2;
 
-        log_u32(
-            "(MTRR) write combining supported: ",
-            (low >> 10) & 1u
-        );
+    int gpu_found =
+        pci_find_device(0x8086u, 0x5917u, &gpu) == 0;
 
+    int bar0_valid = 0;
+    int bar2_valid = 0;
 
-        /*
-         * MTRR default type: IA32_MTRR_DEF_TYPE, MSR 0x2FF.
-         */
-        cpu_read_msr(0x2FFu, &low, &high);
+    if (gpu_found) {
 
-        uint64_t default_type =
-            ((uint64_t)high << 32) | low;
+        log_info("(GPU) Intel UHD Graphics 620 found");
 
-        log_hex64("(MTRR) IA32_MTRR_DEF_TYPE: ", default_type);
+        log_u32("(GPU) PCI bus: ", gpu.bus);
+        log_u32("(GPU) PCI device: ", gpu.device);
+        log_u32("(GPU) PCI function: ", gpu.function);
 
-                /*
-         * Inspect variable MTRR ranges.
-         * Each range has a base and mask register.
-         */
-        uint32_t variable_count = mtrr_cap & 0xFFu;
+        if (pci_read_bar(&gpu, 0, &bar0) == 0 &&
+            !bar0.is_io) {
 
-        log_info("(MTRR) inspecting variable ranges");
+            bar0_valid = 1;
 
-        for (uint32_t i = 0; i < variable_count; i++) {
-
-            uint32_t base_msr = 0x200u + (i * 2u);
-            uint32_t mask_msr = base_msr + 1u;
-
-            uint32_t base_low;
-            uint32_t base_high;
-
-            uint32_t mask_low;
-            uint32_t mask_high;
-
-            cpu_read_msr(base_msr, &base_low, &base_high);
-            cpu_read_msr(mask_msr, &mask_low, &mask_high);
-
-            uint64_t base =
-                ((uint64_t)base_high << 32) | base_low;
-
-            uint64_t mask =
-                ((uint64_t)mask_high << 32) | mask_low;
-
-            log_u32("(MTRR) variable range: ", i);
-            log_hex64("(MTRR) base: ", base);
-            log_hex64("(MTRR) mask: ", mask);
-
-            if (mask_low & (1u << 11)) {
-                log_info("(MTRR) range enabled");
-            } else {
-                log_info("(MTRR) range disabled");
-            }
+            log_hex64("(GPU) BAR0 base: ", bar0.base);
+            log_u32("(GPU) BAR0 prefetchable: ", bar0.prefetchable);
         }
 
-        log_info(
-            diagnostics_memory_type_name(low & 0xFFu)
-        );
+        if (pci_read_bar(&gpu, 2, &bar2) == 0 &&
+            !bar2.is_io) {
 
-        log_u32(
-            "(MTRR) fixed ranges enabled: ",
-            (low >> 10) & 1u
-        );
+            bar2_valid = 1;
 
-        log_u32(
-            "(MTRR) MTRRs globally enabled: ",
-            (low >> 11) & 1u
-        );
+            log_hex64("(GPU) BAR2 base: ", bar2.base);
+            log_u32("(GPU) BAR2 prefetchable: ", bar2.prefetchable);
+        }
 
     } else {
 
-        log_warning("(MTRR) not supported");
+        log_warning("(GPU) Intel device 8086:5917 not found");
+    }
+
+    /*
+     * Inspect variable MTRR ranges.
+     */
+    log_info("(MTRR) inspecting variable ranges");
+
+    for (uint32_t i = 0; i < variable_count; i++) {
+
+        uint32_t base_msr = 0x200u + (i * 2u);
+        uint32_t mask_msr = base_msr + 1u;
+
+        uint32_t base_low;
+        uint32_t base_high;
+        uint32_t mask_low;
+        uint32_t mask_high;
+
+        cpu_read_msr(base_msr, &base_low, &base_high);
+        cpu_read_msr(mask_msr, &mask_low, &mask_high);
+
+        uint64_t base_value =
+            ((uint64_t)base_high << 32) | base_low;
+
+        uint64_t mask_value =
+            ((uint64_t)mask_high << 32) | mask_low;
+
+        log_u32("(MTRR) variable range: ", i);
+        log_hex64("(MTRR) base register: ", base_value);
+        log_hex64("(MTRR) mask register: ", mask_value);
+
+        if (!(mask_low & (1u << 11))) {
+            log_info("(MTRR) range disabled");
+            continue;
+        }
+
+        uint64_t range_base;
+        uint64_t range_end;
+        uint32_t memory_type;
+
+        if (diagnostics_mtrr_range(
+                base_value,
+                mask_value,
+                physical_mask,
+                physical_limit,
+                &range_base,
+                &range_end,
+                &memory_type
+            ) != 0) {
+
+            log_warning("(MTRR) invalid or unsupported range encoding");
+            continue;
+        }
+
+        log_info("(MTRR) range enabled");
+        log_info(diagnostics_memory_type_name(memory_type));
+
+        log_hex64("(MTRR) range start: ", range_base);
+        log_hex64("(MTRR) range end: ", range_end);
+        log_hex64("(MTRR) range size: ", range_end - range_base);
+
+        /*
+         * These BAR sizes are based on the previously
+         * observed Linux PCI inspection of this X280.
+         * The PCI decoder does not discover BAR sizes.
+         */
+        if (bar0_valid) {
+            diagnostics_bar_overlap(
+                "(GPU) checking BAR0 (known size: 16 MiB)",
+                bar0.base,
+                16ULL * 1024ULL * 1024ULL,
+                range_base,
+                range_end
+            );
+        }
+
+        if (bar2_valid) {
+            diagnostics_bar_overlap(
+                "(GPU) checking BAR2 (known size: 256 MiB)",
+                bar2.base,
+                256ULL * 1024ULL * 1024ULL,
+                range_base,
+                range_end
+            );
+        }
     }
 
     log_info("(CPU MEMORY) inspection completed");

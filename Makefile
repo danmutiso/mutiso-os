@@ -89,7 +89,7 @@ $(BUILD)/pmm.o: memory/pmm.c
 	mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(BUILD)/paging.o: memory/paging.c
+$(BUILD)/paging.o: memory/paging.c memory/paging.h memory/cpu.h
 	mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@
 
@@ -97,7 +97,7 @@ $(BUILD)/heap.o: memory/heap.c
 	mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(BUILD)/diagnostics.o: kernel/diagnostics.c
+$(BUILD)/diagnostics.o: kernel/diagnostics.c kernel/diagnostics.h memory/cpu.h memory/paging.h drivers/pci/pci.h
 	mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@
 
