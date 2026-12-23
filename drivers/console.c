@@ -195,7 +195,7 @@ static void console_move_left_unlocked(void)
     }
     else if (cursor_y >= FONT_HEIGHT) {
         cursor_y -= FONT_HEIGHT;
-        cursor_x = console_width - FONT_WIDTH;
+        cursor_x = (terminal_columns - 1) * FONT_WIDTH;
     }
 }
 
