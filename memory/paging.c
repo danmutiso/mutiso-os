@@ -565,7 +565,7 @@ static int paging_map_framebuffer(void){
 
     /* Map every framebuffer page using identity mapping. */
     for (uint64_t address = map_start; address < map_end; address += PAGE_SIZE) {
-        if (paging_map_page((uint32_t)address, (uint32_t)address, PAGE_WRITABLE) != 0) {
+        if (paging_map_page((uint32_t)address, (uint32_t)address, PAGE_WRITABLE | PAGE_PAT) != 0) {
             return -1;
         }
     }
