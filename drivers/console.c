@@ -134,6 +134,9 @@ static void console_scroll_unlocked(void)
         cursor_y -= FONT_HEIGHT;
     else
         cursor_y = 0;
+
+    /* Restore the cursor after the framebuffer redraw. */
+    console_draw_cursor_unlocked();
 }
 
 static void console_newline_unlocked(void)
