@@ -298,7 +298,6 @@ static void console_putc_unlocked(char c)
     console_render_cell_unlocked(column, row);
 
     cursor_x += FONT_WIDTH;
-    cursor_x += FONT_WIDTH;
 }
 
 static void console_write_unlocked(const char *text) {
