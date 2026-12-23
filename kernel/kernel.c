@@ -23,6 +23,7 @@
 #include "../tasks/tasks.h"
 #include "../drivers/pci/pci.h"
 #include "../drivers/intel/intel_backlight.h"
+#include "../mission/mission_display.h"
 
 int paging_status = -1;
 int heap_status = -1;
@@ -144,61 +145,81 @@ static int pci_detect_intel_gpu(pci_device_t *gpu) {
     return 0;
 }
 
-    /*
-     * Continue booting after scheduler diagnostics finish.
-     *
-     * This function runs as a normal scheduled task,
-     * so it can safely wait while other tasks execute.
-     */
-static void boot_continuation_task(void){
-    
-        log_info("(BOOT) waiting for scheduler diagnostics");
-    
-        int diagnostic_status;
-        
-        do {
-            diagnostic_status = diagnostics_scheduler_complete();
-        
-            if (diagnostic_status == 0) {
-                scheduler_yield();
-            }
-        
-        } while (diagnostic_status == 0);
-        
-        if (diagnostic_status > 0) {
-            log_info("(BOOT) scheduler diagnostics passed");
-        } else {
-            log_error("(BOOT) scheduler diagnostics failed");
-        }
-    
-        log_info("(BOOT) scheduler diagnostics completed");
-    
-        /* Report keyboard controller initialization. */
-        if (keyboard_status == I8042_OK) {
-            log_info("(DRIVERS) i8042 controller initialized");
-        } else {
-            log_error("(DRIVERS) i8042 controller initialization failed");
+/*
+* Continue booting after scheduler diagnostics finish.
+*
+* This function runs as a normal scheduled task,
+* so it can safely wait while other tasks execute.
+*/
+static void boot_continuation_task(void)
+{
+    log_info("(BOOT) waiting for scheduler diagnostics");
+
+    int diagnostic_status;
+
+    do {
+        diagnostic_status = diagnostics_scheduler_complete();
+
+        if (diagnostic_status == 0) {
+            scheduler_yield();
         }
 
-        /* Start the core system dashboard automatically. */
-        int dashboard_id = task_manager_start("dashboard");
-        
-        if (dashboard_id > 0) {
-            log_info("(DASHBOARD) core dashboard started");
-        } else {
-            log_error("(DASHBOARD) core dashboard startup failed");
-        }
-    
-        /* Register the terminal only after diagnostics. */
-        int terminal_id = scheduler_add_task(terminal_task);
-    
-        if (terminal_id > 0) {
-            log_info("(SCHEDULER) terminal task registered");
-        } else {
-            log_error("(SCHEDULER) terminal task registration failed");
-        }
-    
-        log_info("(BOOT) initialization sequence completed");
+    } while (diagnostic_status == 0);
+
+    if (diagnostic_status > 0) {
+        log_info("(BOOT) scheduler diagnostics passed");
+    } else {
+        log_error("(BOOT) scheduler diagnostics failed");
+    }
+
+    log_info("(BOOT) scheduler diagnostics completed");
+
+    /* Report keyboard controller initialization. */
+    if (keyboard_status == I8042_OK) {
+        log_info("(DRIVERS) i8042 controller initialized");
+    } else {
+        log_error("(DRIVERS) i8042 controller initialization failed");
+    }
+
+    /* Start the existing system dashboard. */
+    int dashboard_id = task_manager_start("dashboard");
+
+    if (dashboard_id > 0) {
+        log_info("(DASHBOARD) core dashboard started");
+    } else {
+        log_error("(DASHBOARD) core dashboard startup failed");
+    }
+
+    log_info("(BOOT) initialization sequence completed");
+
+    /*
+     * Transition from boot diagnostics
+     * to the mission display.
+     *
+     * The existing header occupies the top 104 pixels.
+     */
+    framebuffer_fill_rect(
+        0,
+        104,
+        framebuffer.width,
+        framebuffer.height - 104u,
+        0, 0, 0
+    );
+
+    /* Draw the two mission panels. */
+    mission_display_init();
+    mission_display_draw();
+
+    /* Move the existing operator console below the panels. */
+    console_set_region(32u, 416u);
+    console_init();
+
+    /* Start the existing terminal only after layout initialization. */
+    int terminal_id = scheduler_add_task(terminal_task);
+
+    if (terminal_id <= 0) {
+        console_log("(BOOT) ERROR: terminal task registration failed");
+    }
 }
 
 void kernel_main(uint32_t magic, uint32_t mbi_addr) {
