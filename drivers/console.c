@@ -122,17 +122,26 @@ static void console_backspace_unlocked(void) {
             return;
 
         cursor_y -= FONT_HEIGHT;
-        cursor_x = console_width - FONT_WIDTH;
+        cursor_x = (terminal_columns - 1) * FONT_WIDTH;
     }
 
-    /* Erase the character at the new cursor position. */
-    framebuffer_fill_rect(
-        console_x + cursor_x,
-        console_y + cursor_y,
-        FONT_WIDTH,
-        FONT_HEIGHT,
-        0, 0, 0
-    );
+    /* Find the character cell being erased. */
+    uint32_t column = cursor_x / FONT_WIDTH;
+    uint32_t row = cursor_y / FONT_HEIGHT;
+
+    if (column >= terminal_columns || row >= terminal_rows)
+        return;
+
+    /* Replace the stored character with a blank cell. */
+    uint32_t index = row * terminal_columns + column;
+
+    terminal_buffer[index].character = ' ';
+    terminal_buffer[index].red = text_red;
+    terminal_buffer[index].green = text_green;
+    terminal_buffer[index].blue = text_blue;
+
+    /* Redraw the cell from RAM. */
+    console_render_cell_unlocked(column, row);
 }
 
 static void console_move_left_unlocked(void)
