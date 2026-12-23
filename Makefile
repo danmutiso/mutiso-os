@@ -115,6 +115,10 @@ $(BUILD)/log.o: drivers/log.c drivers/log.h drivers/console.h
 	mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@
 
+$(BUILD)/mission_display.o: mission/mission_display.c mission/mission_display.h drivers/framebuffer.h drivers/font.h
+	mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -c $< -o $@
+
 $(BUILD)/dashboard.o: kernel/dashboard.c
 	mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -139,8 +143,8 @@ $(BUILD)/tasks.o: tasks/tasks.c tasks/tasks.h tasks/task_manager.h
 	mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(KERNEL): $(BUILD)/boot.o $(BUILD)/kernel.o $(BUILD)/vga.o $(BUILD)/port.o $(BUILD)/keyboard.o $(BUILD)/idt.o $(BUILD)/idt_c.o $(BUILD)/isr.o $(BUILD)/pic.o $(BUILD)/gdt.o $(BUILD)/gdt_c.o $(BUILD)/pit.o $(BUILD)/scheduler.o linker.ld $(BUILD)/framebuffer.o $(BUILD)/font.o $(BUILD)/console.o $(BUILD)/terminal.o $(BUILD)/shell.o $(BUILD)/i8042.o $(BUILD)/pmm.o $(BUILD)/dashboard.o $(BUILD)/paging.o $(BUILD)/cpu_asm.o $(BUILD)/cpu.o $(BUILD)/log.o $(BUILD)/diagnostics.o $(BUILD)/heap.o $(BUILD)/task_manager.o $(BUILD)/dashboard_task.o $(BUILD)/tasks.o $(BUILD)/pci.o $(BUILD)/intel_backlight.o
-	$(LD) -T linker.ld -o $@ $(BUILD)/boot.o $(BUILD)/kernel.o $(BUILD)/vga.o $(BUILD)/port.o $(BUILD)/keyboard.o $(BUILD)/isr.o $(BUILD)/idt.o $(BUILD)/idt_c.o $(BUILD)/pic.o $(BUILD)/gdt.o $(BUILD)/gdt_c.o $(BUILD)/pit.o $(BUILD)/scheduler.o $(BUILD)/framebuffer.o $(BUILD)/font.o $(BUILD)/console.o $(BUILD)/terminal.o $(BUILD)/shell.o $(BUILD)/i8042.o $(BUILD)/pmm.o $(BUILD)/dashboard.o $(BUILD)/paging.o $(BUILD)/cpu_asm.o $(BUILD)/cpu.o $(BUILD)/log.o $(BUILD)/diagnostics.o $(BUILD)/heap.o $(BUILD)/task_manager.o $(BUILD)/dashboard_task.o $(BUILD)/tasks.o $(BUILD)/pci.o $(BUILD)/intel_backlight.o
+$(KERNEL): $(BUILD)/boot.o $(BUILD)/kernel.o $(BUILD)/vga.o $(BUILD)/port.o $(BUILD)/keyboard.o $(BUILD)/idt.o $(BUILD)/idt_c.o $(BUILD)/isr.o $(BUILD)/pic.o $(BUILD)/gdt.o $(BUILD)/gdt_c.o $(BUILD)/pit.o $(BUILD)/scheduler.o linker.ld $(BUILD)/framebuffer.o $(BUILD)/font.o $(BUILD)/console.o $(BUILD)/terminal.o $(BUILD)/shell.o $(BUILD)/i8042.o $(BUILD)/pmm.o $(BUILD)/dashboard.o $(BUILD)/paging.o $(BUILD)/cpu_asm.o $(BUILD)/cpu.o $(BUILD)/log.o $(BUILD)/diagnostics.o $(BUILD)/heap.o $(BUILD)/task_manager.o $(BUILD)/dashboard_task.o $(BUILD)/tasks.o $(BUILD)/mission_display.o $(BUILD)/pci.o $(BUILD)/intel_backlight.o
+	$(LD) -T linker.ld -o $@ $(BUILD)/boot.o $(BUILD)/kernel.o $(BUILD)/vga.o $(BUILD)/port.o $(BUILD)/keyboard.o $(BUILD)/isr.o $(BUILD)/idt.o $(BUILD)/idt_c.o $(BUILD)/pic.o $(BUILD)/gdt.o $(BUILD)/gdt_c.o $(BUILD)/pit.o $(BUILD)/scheduler.o $(BUILD)/framebuffer.o $(BUILD)/font.o $(BUILD)/console.o $(BUILD)/terminal.o $(BUILD)/shell.o $(BUILD)/i8042.o $(BUILD)/pmm.o $(BUILD)/dashboard.o $(BUILD)/paging.o $(BUILD)/cpu_asm.o $(BUILD)/cpu.o $(BUILD)/log.o $(BUILD)/diagnostics.o $(BUILD)/heap.o $(BUILD)/task_manager.o $(BUILD)/dashboard_task.o $(BUILD)/tasks.o $(BUILD)/mission_display.o $(BUILD)/pci.o $(BUILD)/intel_backlight.o
 
 $(ISO): $(KERNEL) grub/grub.cfg
 	mkdir -p $(BUILD)/isodir/boot/grub

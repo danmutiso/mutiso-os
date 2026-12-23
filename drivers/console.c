@@ -52,6 +52,36 @@ static inline void irq_restore(uint32_t flags) {
     );
 }
 
+void console_set_region(uint32_t x, uint32_t y)
+{
+    uint32_t flags = irq_save();
+
+    console_ready = 0;
+
+    if (framebuffer.address == 0 ||
+        x >= framebuffer.width ||
+        y >= framebuffer.height ||
+        framebuffer.width - x < FONT_WIDTH ||
+        framebuffer.height - y < FONT_HEIGHT) {
+        irq_restore(flags);
+        return;
+    }
+
+    console_x = x;
+    console_y = y;
+
+    console_width = 0;
+    console_height = 0;
+
+    cursor_x = 0;
+    cursor_y = 0;
+
+    input_rendered_length = 0;
+    input_rendered_cursor = 0;
+
+    irq_restore(flags);
+}
+
 /* Internal functions: caller must protect against preemption */
 
 static void console_scroll_unlocked(void)
