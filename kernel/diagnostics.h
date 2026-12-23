@@ -32,4 +32,7 @@ int diagnostics_scheduler_complete(void);
 /* CPU memory-type configuration diagnostics. */
 void diagnostics_cpu_memory_types(void);
 
+/* Intel GPU MMIO mapping diagnostics. */
+void diagnostics_mmio(void);
+
 #endif

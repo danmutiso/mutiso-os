@@ -350,6 +350,9 @@ void kernel_main(uint32_t magic, uint32_t mbi_addr) {
     /* Inspect CPU memory-type configuration. */
     diagnostics_cpu_memory_types();
 
+    /* Test Intel GPU MMIO mapping and unmapping. */
+    diagnostics_mmio();
+
 	/* enable interrupts */
 	log_info("(INTERRUPTS) enabling kernel interrupts .....");
 	enable_interrupts();

@@ -1740,3 +1740,203 @@ void diagnostics_cpu_memory_types(void)
 
     log_info("(CPU MEMORY) inspection completed");
 }
+
+/*
+ * Test the Intel GPU BAR0 MMIO mapping.
+ *
+ * This diagnostic only maps and inspects page tables.
+ * It does not access GPU registers.
+ */
+void diagnostics_mmio(void)
+{
+    const uint16_t intel_vendor_id = 0x8086u;
+    const uint16_t gpu_device_id = 0x5917u;
+
+    const uint64_t expected_bar0 = 0xEB000000ULL;
+    const uint32_t mmio_virtual_base = 0xE0000000u;
+    const uint32_t mmio_size = 16u * 1024u * 1024u;
+
+    const uint32_t required_flags =
+        PAGE_PRESENT |
+        PAGE_WRITABLE |
+        PAGE_CACHE_DISABLE |
+        PAGE_WRITE_THROUGH;
+
+    pci_device_t gpu;
+    pci_bar_t bar0;
+
+    uint32_t mapped_address = 0;
+
+    log_info("(MMIO) starting Intel GPU mapping test");
+
+    /*
+     * Locate the expected Intel GPU.
+     */
+    if (pci_find_device(
+            intel_vendor_id,
+            gpu_device_id,
+            &gpu
+        ) != 0) {
+
+        log_error("(MMIO) Intel GPU not found");
+        return;
+    }
+
+    /*
+     * Decode BAR0.
+     */
+    if (pci_read_bar(&gpu, 0, &bar0) != 0) {
+        log_error("(MMIO) BAR0 decoding failed");
+        return;
+    }
+
+    if (bar0.is_io ||
+        bar0.base == 0 ||
+        bar0.base != expected_bar0 ||
+        bar0.is_64bit == 0 ||
+        bar0.prefetchable != 0) {
+
+        log_error("(MMIO) BAR0 does not match expected X280 configuration");
+        return;
+    }
+
+    /*
+     * Validate the physical address range.
+     *
+     * The known BAR size comes from the observed
+     * X280 hardware configuration, not PCI BAR probing.
+     */
+    if (bar0.base > 0x100000000ULL - mmio_size) {
+        log_error("(MMIO) BAR0 exceeds 32-bit physical address space");
+        return;
+    }
+
+    log_hex32("(MMIO) BAR0 physical base: ",
+              (uint32_t)bar0.base);
+
+    log_hex32("(MMIO) virtual base: ",
+              mmio_virtual_base);
+
+    log_u32("(MMIO) mapping size: ", mmio_size);
+
+    /*
+     * Map BAR0 into the dedicated virtual MMIO window.
+     */
+    if (paging_map_mmio(
+            mmio_virtual_base,
+            (uint32_t)bar0.base,
+            mmio_size,
+            &mapped_address
+        ) != 0) {
+
+        log_error("(MMIO) BAR0 mapping failed");
+        return;
+    }
+
+    if (mapped_address != mmio_virtual_base) {
+        log_error("(MMIO) unexpected mapped virtual address");
+
+        if (paging_unmap_mmio(
+                mapped_address,
+                mmio_size
+            ) != 0) {
+
+            log_error("(MMIO) cleanup failed");
+        }
+
+        return;
+    }
+
+    log_info("(MMIO) BAR0 mapping created");
+
+    /*
+     * Verify physical translations at three locations.
+     */
+    const uint32_t test_offsets[] = {
+        0,
+        mmio_size / 2u,
+        mmio_size - PAGE_SIZE
+    };
+
+    int verification_passed = 1;
+
+    for (uint32_t i = 0; i < 3; i++) {
+
+        uint32_t virtual_address =
+            mapped_address + test_offsets[i];
+
+        uint32_t expected_physical =
+            (uint32_t)bar0.base + test_offsets[i];
+
+        uint32_t translated_physical = 0;
+        uint32_t flags = 0;
+
+        if (paging_get_physical_address(
+                virtual_address,
+                &translated_physical
+            ) != 0) {
+
+            verification_passed = 0;
+            break;
+        }
+
+        if (paging_get_page_flags(
+                virtual_address,
+                &flags
+            ) != 0) {
+
+            verification_passed = 0;
+            break;
+        }
+
+        if (translated_physical != expected_physical ||
+            (flags & required_flags) != required_flags) {
+
+            verification_passed = 0;
+            break;
+        }
+    }
+
+    if (verification_passed) {
+        log_info("(MMIO) physical translation tests passed");
+        log_info("(MMIO) page permission and cache flag tests passed");
+    } else {
+        log_error("(MMIO) mapping verification failed");
+    }
+
+    /*
+     * Always attempt to remove the registered mapping.
+     */
+    if (paging_unmap_mmio(
+            mapped_address,
+            mmio_size
+        ) != 0) {
+
+        log_error("(MMIO) BAR0 unmapping failed");
+        return;
+    }
+
+    log_info("(MMIO) BAR0 mapping removed");
+
+    /*
+     * Confirm that the first virtual address is no longer mapped.
+     */
+    uint32_t translated_after_unmap = 0;
+
+    if (paging_get_physical_address(
+            mapped_address,
+            &translated_after_unmap
+        ) == 0) {
+
+        log_error("(MMIO) virtual mapping still exists after unmap");
+        return;
+    }
+
+    log_info("(MMIO) unmapped address verification passed");
+
+    if (verification_passed) {
+        log_info("(MMIO) all mapping tests passed");
+    } else {
+        log_error("(MMIO) diagnostic completed with failures");
+    }
+}
