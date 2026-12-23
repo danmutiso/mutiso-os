@@ -16,6 +16,12 @@
 #define PAGE_USER           0x004
 #define PAGE_WRITE_THROUGH  0x008
 #define PAGE_CACHE_DISABLE  0x010
+
+/*
+ * PAT selector for 4 KiB page-table entries.
+ * Bit 7 has a different meaning in large-page PDEs.
+ */
+#define PAGE_PAT            0x080
 #define PAGE_LARGE          0x080
 
 #define PAGE_CACHE_FLAGS \
@@ -23,6 +29,9 @@
 
 #define PAGE_ALLOWED_FLAGS \
     (PAGE_WRITABLE | PAGE_CACHE_FLAGS)
+
+#define PAGE_4K_ALLOWED_FLAGS \
+    (PAGE_ALLOWED_FLAGS | PAGE_PAT)
 
 #define PAGE_ADDRESS_MASK 0xFFFFF000u
 #define PAGE_4MB_ADDRESS_MASK 0xFFC00000u

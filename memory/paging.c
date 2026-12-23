@@ -191,7 +191,7 @@ int paging_map_page(uint32_t virtual_address, uint32_t physical_address, uint32_
     }
 
     /* Reject flags that are not supported by 4 KiB kernel mappings. */
-    if (flags & ~PAGE_ALLOWED_FLAGS) {
+    if (flags & ~PAGE_4K_ALLOWED_FLAGS) {
         return -1;
     }
 
