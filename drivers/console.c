@@ -44,6 +44,8 @@ static uint8_t text_blue  = 220;
 static uint32_t input_rendered_length = 0;
 static uint32_t input_rendered_cursor = 0;
 
+static void console_render_cell_unlocked(uint32_t column, uint32_t row);
+
 /* Save CPU flags and disable interrupts */
 static inline uint32_t irq_save(void) {
     uint32_t flags;
