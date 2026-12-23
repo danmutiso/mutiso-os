@@ -16,6 +16,10 @@ void diagnostics_write_protection(void);
 typedef struct page_fault_frame page_fault_frame_t;
 void page_fault_handler(uint32_t error_code,page_fault_frame_t *frame);
 
+/* Called by the general-protection ISR. */
+typedef struct general_protection_frame general_protection_frame_t;
+void general_protection_handler(uint32_t error_code,general_protection_frame_t *frame);
+
 void diagnostics_draw_dashboard(int pmm_status);
 /* Kernel heap diagnostics. */
 void diagnostics_heap(void);
@@ -24,5 +28,8 @@ void diagnostics_heap(void);
 void diagnostics_scheduler(void);
 
 int diagnostics_scheduler_complete(void);
+
+/* CPU memory-type configuration diagnostics. */
+void diagnostics_cpu_memory_types(void);
 
 #endif

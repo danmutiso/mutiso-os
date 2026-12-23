@@ -452,7 +452,7 @@ static int paging_map_large_page(uint32_t virtual_address, uint32_t physical_add
 
     /* Construct the large-page directory entry. */
     /* Construct a supervisor-only large-page directory entry. */
-    directory[directory_index] = (physical_address & PAGE_4MB_ADDRESS_MASK) | (flags & PAGE_WRITABLE) | PAGE_PRESENT | PAGE_LARGE;
+    directory[directory_index] =(physical_address & PAGE_4MB_ADDRESS_MASK) | (flags & PAGE_ALLOWED_FLAGS) | PAGE_PRESENT |PAGE_LARGE;
 
     if (paging_active) {
         cpu_invalidate_page(virtual_address);

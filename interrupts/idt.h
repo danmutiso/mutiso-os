@@ -30,5 +30,6 @@
     extern void enable_interrupts(void);
     extern void halt_cpu(void);
     extern void page_fault_stub(void);
+    extern void general_protection_stub(void);
 
 #endif

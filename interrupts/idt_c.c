@@ -26,6 +26,7 @@ void init_idt(void){
         idt[i].offset_high = 0;
     }
 
+	set_idt_gate(13, (uint32_t)general_protection_stub);
 	set_idt_gate(14, (uint32_t)page_fault_stub);
     set_idt_gate(32, (uint32_t)pit_stub);
     set_idt_gate(33, (uint32_t)keyboard_stub);

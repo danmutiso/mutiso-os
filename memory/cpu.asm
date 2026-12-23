@@ -10,6 +10,7 @@ global cpu_enable_write_protect
 global cpu_read_cr2
 global cpu_save_interrupt_state
 global cpu_restore_interrupt_state
+global cpu_read_msr
 
 cpu_cpuid:
     push ebp
@@ -97,4 +98,37 @@ cpu_restore_interrupt_state:
 
 .keep_disabled:
     cli
+    ret
+
+; void cpu_read_msr(uint32_t msr, uint32_t *low, uint32_t *high)
+;
+; Read a Model-Specific Register.
+; EDX:EAX contains the 64-bit result from RDMSR.
+;
+; The caller must verify that the requested MSR is supported.
+
+cpu_read_msr:
+    push ebp
+    mov ebp, esp
+
+    push ebx
+    push esi
+
+    ; MSR index.
+    mov ecx, [ebp + 8]
+
+    ; Read the MSR.
+    rdmsr
+
+    ; Store the lower 32 bits.
+    mov esi, [ebp + 12]
+    mov [esi], eax
+
+    ; Store the upper 32 bits.
+    mov esi, [ebp + 16]
+    mov [esi], edx
+
+    pop esi
+    pop ebx
+    pop ebp
     ret

@@ -11,15 +11,21 @@
 #define PAGE_SIZE 4096u
 #define PAGE_SIZE_4MB 0x400000u
 
-#define PAGE_PRESENT  0x001
-#define PAGE_WRITABLE 0x002
-#define PAGE_USER     0x004
-#define PAGE_LARGE    0x080
+#define PAGE_PRESENT        0x001
+#define PAGE_WRITABLE       0x002
+#define PAGE_USER           0x004
+#define PAGE_WRITE_THROUGH  0x008
+#define PAGE_CACHE_DISABLE  0x010
+#define PAGE_LARGE          0x080
+
+#define PAGE_CACHE_FLAGS \
+    (PAGE_WRITE_THROUGH | PAGE_CACHE_DISABLE)
+
+#define PAGE_ALLOWED_FLAGS \
+    (PAGE_WRITABLE | PAGE_CACHE_FLAGS)
 
 #define PAGE_ADDRESS_MASK 0xFFFFF000u
 #define PAGE_4MB_ADDRESS_MASK 0xFFC00000u
-
-#define PAGE_ALLOWED_FLAGS (PAGE_WRITABLE)
 
 int paging_init(void);
 int paging_enable(void);

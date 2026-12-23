@@ -13,5 +13,8 @@ void cpu_enable_write_protect(void);
 uint32_t cpu_read_cr2(void);
 uint32_t cpu_save_interrupt_state(void);
 void cpu_restore_interrupt_state(uint32_t flags);
+int cpu_supports_pat(void);
+int cpu_supports_mtrr(void);
+void cpu_read_msr(uint32_t msr, uint32_t *low, uint32_t *high);
 
 #endif

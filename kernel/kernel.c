@@ -21,6 +21,7 @@
 #include "../memory/heap.h"
 #include "../tasks/task_manager.h"
 #include "../tasks/tasks.h"
+#include "../drivers/pci/pci.h"
 
 int paging_status = -1;
 int heap_status = -1;
@@ -49,6 +50,93 @@ static void draw_terminal_header(void) {
         32, 100, framebuffer.width - 64, 1,
         90, 90, 90
     );
+}
+
+/*
+ * Discover the Intel UHD Graphics 620.
+ *
+ * This stage only reads PCI configuration space.
+ * No GPU registers are modified.
+ */
+static void pci_detect_intel_gpu(void) {
+
+    pci_device_t gpu;
+
+    static const char *bar_labels[PCI_BAR_COUNT] = {
+        "(PCI) BAR0 base: ",
+        "(PCI) BAR1 base: ",
+        "(PCI) BAR2 base: ",
+        "(PCI) BAR3 base: ",
+        "(PCI) BAR4 base: ",
+        "(PCI) BAR5 base: "
+    };
+
+    log_info("(PCI) hardware discovery started");
+
+    if (pci_find_device(
+            0x8086u,
+            0x5917u,
+            &gpu
+        ) != 0) {
+
+        log_warning("(PCI) Intel UHD Graphics 620 not found");
+        return;
+    }
+
+    log_info("(PCI) Intel GPU detected");
+
+    log_hex32("(PCI) vendor ID: ", gpu.vendor_id);
+    log_hex32("(PCI) device ID: ", gpu.device_id);
+
+    log_u32("(PCI) bus: ", gpu.bus);
+    log_u32("(PCI) device: ", gpu.device);
+    log_u32("(PCI) function: ", gpu.function);
+
+    log_hex32("(PCI) header type: ", gpu.header_type);
+
+    /*
+     * Read and decode the six standard BAR slots.
+     */
+    for (uint8_t i = 0; i < PCI_BAR_COUNT; i++) {
+
+        pci_bar_t bar;
+
+        if (pci_read_bar(&gpu, i, &bar) != 0) {
+            continue;
+        }
+
+        if (bar.base == 0) {
+            continue;
+        }
+
+        log_hex64(bar_labels[i], bar.base);
+
+        if (bar.is_io) {
+
+            log_info("(PCI) BAR type: I/O space");
+
+        } else if (bar.is_64bit) {
+
+            log_info("(PCI) BAR type: 64-bit memory");
+
+        } else {
+
+            log_info("(PCI) BAR type: 32-bit memory");
+        }
+
+        if (bar.prefetchable) {
+            log_info("(PCI) BAR is prefetchable");
+        }
+
+        /*
+         * A 64-bit BAR occupies two consecutive slots.
+         */
+        if (bar.is_64bit) {
+            i++;
+        }
+    }
+
+    log_info("(PCI) Intel GPU discovery completed");
 }
 
     /*
@@ -182,6 +270,9 @@ void kernel_main(uint32_t magic, uint32_t mbi_addr) {
     /* Initialize terminal below header (11th initialization) */
     console_init();
 
+    /* Discover PCI hardware while interrupts remain disabled. */
+    //pci_detect_intel_gpu();
+
     /* start our task manager in tasks directory */
     task_manager_init();
     
@@ -203,6 +294,9 @@ void kernel_main(uint32_t magic, uint32_t mbi_addr) {
 
 	/* physcial memory managmenet logs */
     diagnostics_pmm(pmm_status);
+
+    /* Inspect CPU memory-type configuration. */
+    diagnostics_cpu_memory_types();
     
     /* paging and virtual memory logs */
     if (paging_status == 0) {
@@ -249,6 +343,9 @@ void kernel_main(uint32_t magic, uint32_t mbi_addr) {
     } else {
         log_error("(TASK MANAGER) built-in task registration failed");
     }
+
+    /* Discover PCI hardware while interrupts remain disabled. */
+    pci_detect_intel_gpu();
 
 	/* enable interrupts */
 	log_info("(INTERRUPTS) enabling kernel interrupts .....");

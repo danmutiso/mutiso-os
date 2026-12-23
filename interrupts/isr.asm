@@ -6,6 +6,7 @@ section .text
     extern pit_handler
     extern scheduler_schedule
     extern page_fault_handler
+    extern general_protection_handler
 
     global keyboard_stub
     global enable_interrupts
@@ -15,6 +16,7 @@ section .text
     global test_protected_write
     global page_fault_test_recovery
     global test_protected_write_fault_instruction
+    global general_protection_stub
 
 keyboard_stub:
     pusha
@@ -59,6 +61,42 @@ pit_stub:
     ;restore its registers and interrupt state
     popa
     iret
+
+general_protection_stub:
+    pusha
+    cld
+
+    ; Preserve the saved register-frame address.
+    mov ebp, esp
+
+    ; Retrieve the CPU-pushed error code.
+    mov eax, [ebp + 32]
+
+    ; Prepare an aligned C call with two arguments.
+    and esp, 0xfffffff0
+    sub esp, 8
+
+    ; Second argument: saved register frame.
+    push ebp
+
+    ; First argument: general-protection error code.
+    push eax
+
+    call general_protection_handler
+
+    ; Restore the original register frame.
+    mov esp, ebp
+    popa
+
+    ; Remove the CPU-pushed error code.
+    add esp, 4
+
+    ; The handler is fatal, but retain a safe fallback.
+    cli
+
+.general_protection_halt:
+    hlt
+    jmp .general_protection_halt
 
 page_fault_stub:
     pusha

@@ -261,6 +261,25 @@ struct page_fault_frame {
     uint32_t eflags;
 };
 
+/* Stack frame passed to the general-protection handler. */
+struct general_protection_frame {
+
+    /* Registers saved by PUSHA. */
+    uint32_t edi;
+    uint32_t esi;
+    uint32_t ebp;
+    uint32_t original_esp;
+    uint32_t ebx;
+    uint32_t edx;
+    uint32_t ecx;
+    uint32_t eax;
+
+    /* Values pushed automatically by the CPU. */
+    uint32_t error_code;
+    uint32_t eip;
+    uint32_t cs;
+    uint32_t eflags;
+};
 
 /* Explain the reason for a page fault. */
 static void log_page_fault_reason(uint32_t error_code)
@@ -336,6 +355,24 @@ void page_fault_handler(uint32_t error_code, page_fault_frame_t *frame)
     }
 }
 
+/* Handle general-protection faults. */
+void general_protection_handler(uint32_t error_code,general_protection_frame_t *frame){
+
+    log_error("========== GENERAL PROTECTION FAULT ==========");
+
+    log_hex32("Error code: ", error_code);
+    log_hex32("Saved instruction pointer: ", frame->eip);
+    log_hex32("Saved code segment: ", frame->cs);
+    log_hex32("Saved flags: ", frame->eflags);
+
+    log_error("Unexpected general-protection fault. Kernel halted.");
+
+    __asm__ volatile ("cli" ::: "memory");
+
+    for (;;) {
+        __asm__ volatile ("hlt");
+    }
+}
 
 void diagnostics_write_protection(void){
 
@@ -1263,4 +1300,135 @@ int diagnostics_scheduler_complete(void)
     }
 
     return scheduler_test_result;
+}
+
+/* Decode an Intel memory-type encoding. */
+static const char *diagnostics_memory_type_name(uint32_t type)
+{
+    switch (type) {
+        case 0:
+            return "UC (Uncacheable)";
+
+        case 1:
+            return "WC (Write Combining)";
+
+        case 4:
+            return "WT (Write Through)";
+
+        case 5:
+            return "WP (Write Protected)";
+
+        case 6:
+            return "WB (Write Back)";
+
+        case 7:
+            return "UC- (Uncacheable Minus)";
+
+        default:
+            return "Reserved memory type";
+    }
+}
+
+
+/* Inspect PAT and MTRR configuration without modifying either. */
+void diagnostics_cpu_memory_types(void){
+    
+    uint32_t low;
+    uint32_t high;
+
+    log_info("(CPU MEMORY) inspecting memory-type configuration");
+
+    /*
+     * PAT: IA32_PAT, MSR 0x277.
+     */
+    if (cpu_supports_pat()) {
+
+        cpu_read_msr(0x277u, &low, &high);
+
+        uint64_t pat_value =
+            ((uint64_t)high << 32) | low;
+
+        log_info("(PAT) supported");
+        log_hex64("(PAT) IA32_PAT: ", pat_value);
+
+        /*
+         * PAT contains eight 8-bit entries.
+         */
+        for (uint32_t i = 0; i < 8; i++) {
+
+            uint32_t entry =
+                (uint32_t)((pat_value >> (i * 8)) & 0xFFu);
+
+            uint32_t memory_type = entry & 0x07u;
+
+            log_u32("(PAT) entry index: ", i);
+            log_hex32("(PAT) entry value: ", entry);
+            log_info(diagnostics_memory_type_name(memory_type));
+        }
+
+    } else {
+
+        log_warning("(PAT) not supported");
+    }
+
+
+    /*
+     * MTRR capability: IA32_MTRRCAP, MSR 0xFE.
+     */
+    if (cpu_supports_mtrr()) {
+
+        cpu_read_msr(0xFEu, &low, &high);
+
+        uint64_t mtrr_cap =
+            ((uint64_t)high << 32) | low;
+
+        log_info("(MTRR) supported");
+        log_hex64("(MTRR) IA32_MTRRCAP: ", mtrr_cap);
+
+        log_u32(
+            "(MTRR) variable range count: ",
+            low & 0xFFu
+        );
+
+        log_u32(
+            "(MTRR) fixed ranges supported: ",
+            (low >> 8) & 1u
+        );
+
+        log_u32(
+            "(MTRR) write combining supported: ",
+            (low >> 10) & 1u
+        );
+
+
+        /*
+         * MTRR default type: IA32_MTRR_DEF_TYPE, MSR 0x2FF.
+         */
+        cpu_read_msr(0x2FFu, &low, &high);
+
+        uint64_t default_type =
+            ((uint64_t)high << 32) | low;
+
+        log_hex64("(MTRR) IA32_MTRR_DEF_TYPE: ", default_type);
+
+        log_info(
+            diagnostics_memory_type_name(low & 0xFFu)
+        );
+
+        log_u32(
+            "(MTRR) fixed ranges enabled: ",
+            (low >> 10) & 1u
+        );
+
+        log_u32(
+            "(MTRR) MTRRs globally enabled: ",
+            (low >> 11) & 1u
+        );
+
+    } else {
+
+        log_warning("(MTRR) not supported");
+    }
+
+    log_info("(CPU MEMORY) inspection completed");
 }
