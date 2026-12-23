@@ -10,6 +10,7 @@
 #include "../memory/heap.h"
 #include "scheduler.h"
 #include "../drivers/pci/pci.h"
+#include "../drivers/framebuffer.h"
 
 /* State used by the controlled page-fault test. */
 static volatile int expected_page_fault = 0;
