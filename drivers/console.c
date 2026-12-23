@@ -160,6 +160,31 @@ static void console_move_right_unlocked(void)
     cursor_x += FONT_WIDTH;
 }
 
+/*
+ * Render one terminal cell from the RAM buffer.
+ */
+static void console_render_cell_unlocked(uint32_t column, uint32_t row)
+{
+    if (!console_ready || terminal_buffer == 0)
+        return;
+
+    if (column >= terminal_columns || row >= terminal_rows)
+        return;
+
+    uint32_t index = row * terminal_columns + column;
+
+    terminal_cell_t *cell = &terminal_buffer[index];
+
+    framebuffer_draw_char(
+        console_x + column * FONT_WIDTH,
+        console_y + row * FONT_HEIGHT,
+        cell->character,
+        cell->red,
+        cell->green,
+        cell->blue
+    );
+}
+
 static void console_putc_unlocked(char c)
 {
     if (!console_ready)
@@ -173,15 +198,22 @@ static void console_putc_unlocked(char c)
     if (cursor_x + FONT_WIDTH > console_width)
         console_newline_unlocked();
 
-    framebuffer_draw_char(
-        console_x + cursor_x,
-        console_y + cursor_y,
-        c,
-        text_red,
-        text_green,
-        text_blue
-    );
+    uint32_t column = cursor_x / FONT_WIDTH;
+    uint32_t row = cursor_y / FONT_HEIGHT;
 
+    if (column >= terminal_columns || row >= terminal_rows)
+        return;
+
+    uint32_t index = row * terminal_columns + column;
+
+    terminal_buffer[index].character = c;
+    terminal_buffer[index].red = text_red;
+    terminal_buffer[index].green = text_green;
+    terminal_buffer[index].blue = text_blue;
+
+    console_render_cell_unlocked(column, row);
+
+    cursor_x += FONT_WIDTH;
     cursor_x += FONT_WIDTH;
 }
 
