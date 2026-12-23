@@ -210,13 +210,19 @@ static void console_move_left_unlocked(void)
 
 static void console_move_right_unlocked(void)
 {
-    if (!console_ready)
+    if (!console_ready ||
+        terminal_columns == 0 ||
+        terminal_rows == 0)
         return;
 
-    if (cursor_x + FONT_WIDTH > console_width)
-        console_newline_unlocked();
+    uint32_t column = cursor_x / FONT_WIDTH;
 
-    cursor_x += FONT_WIDTH;
+    if (column + 1 >= terminal_columns) {
+        console_newline_unlocked();
+    }
+    else {
+        cursor_x += FONT_WIDTH;
+    }
 }
 
 /*
