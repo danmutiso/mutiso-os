@@ -155,8 +155,11 @@ static void console_newline_unlocked(void)
 }
 
 static void console_backspace_unlocked(void) {
-    if (!console_ready)
-        return;
+    if (!console_ready ||
+    terminal_buffer == 0 ||
+    terminal_columns == 0 ||
+    terminal_rows == 0)
+    return;
 
     /* Nothing to erase at the beginning of the terminal. */
     if (cursor_x == 0 && cursor_y == 0)
