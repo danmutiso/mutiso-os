@@ -57,12 +57,6 @@ static void draw_terminal_header(void) {
  *
  * This stage only reads PCI configuration space.
  * No GPU registers are modified.
- */
-/*
- * Discover the Intel UHD Graphics 620.
- *
- * This stage only reads PCI configuration space.
- * No GPU registers are modified.
  *
  * Returns:
  *  0 on successful discovery.
