@@ -22,6 +22,7 @@
 #include "../tasks/task_manager.h"
 #include "../tasks/tasks.h"
 #include "../drivers/pci/pci.h"
+#include "../drivers/intel/intel_backlight.h"
 
 int paging_status = -1;
 int heap_status = -1;
@@ -202,6 +203,9 @@ static void boot_continuation_task(void){
 
 void kernel_main(uint32_t magic, uint32_t mbi_addr) {
 
+    pci_device_t intel_gpu;
+    int intel_gpu_status = -1;
+
     /* cli stands for clear interrupt flag (if flag) memory means do not move memory operations across this assembly statment in ways that violate the compiler's ordering assumptions */
 	__asm__ volatile ("cli" ::: "memory");
 
@@ -349,13 +353,29 @@ void kernel_main(uint32_t magic, uint32_t mbi_addr) {
     }
 
     /* Discover PCI hardware while interrupts remain disabled. */
-    pci_detect_intel_gpu();
+    intel_gpu_status = pci_detect_intel_gpu(&intel_gpu);
 
     /* Inspect CPU memory-type configuration. */
     diagnostics_cpu_memory_types();
 
     /* Test Intel GPU MMIO mapping and unmapping. */
     diagnostics_mmio();
+
+    /*
+     * Initialize the Intel backlight driver.
+     * This initial stage only reads GPU registers.
+    */
+    if (intel_gpu_status == 0) {
+
+        if (intel_backlight_init(&intel_gpu) == 0) {
+            log_info("(BOOT) Intel backlight driver initialized");
+        } else {
+            log_warning("(BOOT) Intel backlight driver initialization failed");
+        }
+
+    } else {
+        log_warning("(BOOT) Intel backlight driver skipped: GPU unavailable");
+    }
 
 	/* enable interrupts */
 	log_info("(INTERRUPTS) enabling kernel interrupts .....");
