@@ -1,7 +1,8 @@
-
 #include "shell.h"
 #include "../drivers/console.h"
 #include "../tasks/task_manager.h"
+#include <stdint.h>
+#include "../drivers/intel/intel_backlight.h"
 
 /* Identify whitespace characters. */
 static int shell_is_space(char c)
@@ -451,9 +452,77 @@ static void shell_execute_task_command(const char *arguments)
     }
 }
 
-/* Execute a shell command. */
-void shell_execute(const char *input)
+/* Display or configure Intel display brightness. */
+static void shell_execute_brightness_command(const char *arguments)
 {
+    arguments = shell_skip_spaces(arguments);
+
+    /* brt: display current brightness. */
+    if (*arguments == '\0') {
+
+        uint32_t percentage = 0;
+
+        if (intel_backlight_get_brightness(&percentage) != 0) {
+            console_write("Unable to read display brightness.\n");
+            return;
+        }
+
+        char buffer[11];
+
+        shell_format_number(percentage, buffer);
+
+        console_write("Display brightness: ");
+        console_write(buffer);
+        console_write("%\n");
+
+        return;
+    }
+
+    /* Read one requested percentage. */
+    const char *end = arguments;
+
+    while (*end && !shell_is_space(*end))
+        end++;
+
+    if (*shell_skip_spaces(end) != '\0') {
+        console_write("Usage: brt [1-100]\n");
+        return;
+    }
+
+    uint32_t requested = 0;
+
+    if (shell_parse_uint32(arguments, end, &requested) != 0 ||
+        requested < 1 ||
+        requested > 100) {
+
+        console_write("Brightness must be between 1 and 100.\n");
+        return;
+    }
+
+    if (intel_backlight_set_brightness(requested) != 0) {
+        console_write("Unable to set display brightness.\n");
+        return;
+    }
+
+    uint32_t actual = 0;
+
+    if (intel_backlight_get_brightness(&actual) != 0) {
+        console_write("Brightness changed, but verification failed.\n");
+        return;
+    }
+
+    char buffer[11];
+
+    shell_format_number(actual, buffer);
+
+    console_write("Display brightness set to: ");
+    console_write(buffer);
+    console_write("%\n");
+}
+
+/* Execute a shell command. */
+void shell_execute(const char *input){
+
     if (input == 0)
         return;
 
@@ -482,6 +551,8 @@ void shell_execute(const char *input)
         console_write("          tsk start <name>\n");
         console_write("          tsk stop <name>\n");
         console_write("          tsk limit [number]\n");
+        console_write("  brt   - Display brightness control\n");
+        console_write("          brt [1-100]\n");
     }
     else if (shell_word_equals(command, command_end, "clear")) {
 
@@ -505,6 +576,10 @@ void shell_execute(const char *input)
     else if (shell_word_equals(command, command_end, "tsk")) {
 
         shell_execute_task_command(arguments);
+    }
+    else if (shell_word_equals(command, command_end, "brt")) {
+
+        shell_execute_brightness_command(arguments);
     }
     else {
 
