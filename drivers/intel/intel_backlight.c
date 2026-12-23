@@ -71,6 +71,71 @@ static int intel_backlight_read_register(
 }
 
 /*
+ * Inspect the PCH PWM configuration.
+ *
+ * This function only examines previously read register values.
+ * It does not access or modify GPU hardware.
+ */
+static int intel_backlight_inspect_pwm(
+    uint32_t control,
+    uint32_t data
+) {
+
+    /* Extract the 16-bit frequency and duty fields. */
+    uint32_t frequency = (data >> 16) & 0xFFFFu;
+    uint32_t duty = data & 0xFFFFu;
+
+    /* A zero frequency cannot produce a valid duty ratio. */
+    if (frequency == 0) {
+        log_error("(INTEL BACKLIGHT) invalid PWM frequency");
+        return -1;
+    }
+
+    /* Duty must never exceed the frequency divider. */
+    if (duty > frequency) {
+        log_error("(INTEL BACKLIGHT) invalid PWM duty cycle");
+        return -1;
+    }
+
+    /* Calculate a rounded whole-number percentage. */
+    uint32_t percentage =
+        (duty * 100u + frequency / 2u) / frequency;
+
+    log_info("(INTEL BACKLIGHT) PWM inspection:");
+
+    log_u32(
+        "(INTEL BACKLIGHT) frequency divider: ",
+        frequency
+    );
+
+    log_u32(
+        "(INTEL BACKLIGHT) duty cycle: ",
+        duty
+    );
+
+    log_u32(
+        "(INTEL BACKLIGHT) duty percentage: ",
+        percentage
+    );
+
+    /* Inspect the documented PCH PWM enable bit. */
+    if (control & (1u << 31)) {
+        log_info("(INTEL BACKLIGHT) PCH PWM counter enabled");
+    } else {
+        log_warning("(INTEL BACKLIGHT) PCH PWM counter disabled");
+    }
+
+    /* Inspect the documented polarity bit. */
+    if (control & (1u << 29)) {
+        log_info("(INTEL BACKLIGHT) PWM polarity: active low");
+    } else {
+        log_info("(INTEL BACKLIGHT) PWM polarity: active high");
+    }
+
+    return 0;
+}
+
+/*
  * Initialize the Intel backlight driver.
  *
  * This implementation maps BAR0 and reads four
@@ -233,6 +298,14 @@ int intel_backlight_init(const pci_device_t *device) {
 
     log_hex32("(INTEL BACKLIGHT) PCH control: ", pch_control);
     log_hex32("(INTEL BACKLIGHT) PCH data: ", pch_data);
+
+    if (intel_backlight_inspect_pwm(
+            pch_control,
+            pch_data
+        ) != 0) {
+
+        log_warning("(INTEL BACKLIGHT) PWM inspection incomplete");
+    }
 
     intel_backlight_initialized = 1;
 
