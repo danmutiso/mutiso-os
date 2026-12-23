@@ -80,8 +80,11 @@ static inline void irq_restore(uint32_t flags) {
 
 static void console_scroll_unlocked(void)
 {
-    if (!console_ready || terminal_buffer == 0)
-        return;
+    if (!console_ready ||
+    terminal_buffer == 0 ||
+    terminal_columns == 0 ||
+    terminal_rows == 0)
+    return;
 
     /*
      * Move every row up by one character row.
