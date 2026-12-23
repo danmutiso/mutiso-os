@@ -33,7 +33,7 @@ static void draw_terminal_header(void) {
 
     /* Operating system identity */
     framebuffer_draw_string(
-        120, 24, "MUTISO OS", 220, 220, 220
+        120, 24, "MUTISO GROUND CONTROL STATION", 220, 220, 220
     );
 
     /* Version and architecture */
