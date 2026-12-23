@@ -237,9 +237,84 @@ static void test_paging_permissions(void){
     }
 }
 
+static void test_framebuffer_pat_mapping(void)
+{
+    if (framebuffer.address == NULL ||
+        framebuffer.pitch == 0 ||
+        framebuffer.height == 0) {
+
+        log_error("(FRAMEBUFFER PAT) invalid framebuffer information");
+        return;
+    }
+
+    uint64_t fb_start = (uintptr_t)framebuffer.address;
+    uint64_t fb_size =
+        (uint64_t)framebuffer.pitch * framebuffer.height;
+
+    uint64_t fb_end = fb_start + fb_size;
+
+    if (fb_end <= fb_start || fb_end > 0x100000000ULL) {
+        log_error("(FRAMEBUFFER PAT) invalid framebuffer range");
+        return;
+    }
+
+    uint64_t map_start =
+        fb_start & ~((uint64_t)PAGE_SIZE - 1);
+
+    uint64_t map_end =
+        (fb_end + PAGE_SIZE - 1) &
+        ~((uint64_t)PAGE_SIZE - 1);
+
+    uint32_t expected_flags =
+        PAGE_PRESENT | PAGE_WRITABLE | PAGE_PAT;
+
+    uint32_t checked_pages = 0;
+
+    for (uint64_t address = map_start;
+         address < map_end;
+         address += PAGE_SIZE) {
+
+        uint32_t flags = 0;
+        uint32_t physical_address = 0;
+
+        if (paging_get_page_flags(
+                (uint32_t)address,
+                &flags) != 0) {
+
+            log_error("(FRAMEBUFFER PAT) page missing");
+            return;
+        }
+
+        if (paging_get_physical_address(
+                (uint32_t)address,
+                &physical_address) != 0 ||
+            physical_address != (uint32_t)address) {
+
+            log_error("(FRAMEBUFFER PAT) identity mapping failed");
+            return;
+        }
+
+        if ((flags & (PAGE_PRESENT |
+                      PAGE_WRITABLE |
+                      PAGE_PAT)) != expected_flags ||
+            (flags & (PAGE_USER |
+                      PAGE_CACHE_FLAGS)) != 0) {
+
+            log_error("(FRAMEBUFFER PAT) page flags incorrect");
+            return;
+        }
+
+        checked_pages++;
+    }
+
+    log_info("(FRAMEBUFFER PAT) mapping verification passed");
+    log_u32("(FRAMEBUFFER PAT) verified pages: ", checked_pages);
+}
+
 void diagnostics_paging(void){
     test_paging_lifecycle();
     test_paging_permissions();
+    test_framebuffer_pat_mapping();
 }
 
 /* Stack frame passed to the page-fault handler by the ISR. */
