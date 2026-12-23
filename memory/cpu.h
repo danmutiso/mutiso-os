@@ -16,6 +16,7 @@ void cpu_restore_interrupt_state(uint32_t flags);
 int cpu_supports_pat(void);
 int cpu_supports_mtrr(void);
 void cpu_read_msr(uint32_t msr, uint32_t *low, uint32_t *high);
+void cpu_write_msr(uint32_t msr, uint32_t low, uint32_t high);
 int cpu_get_physical_address_width(uint8_t *width);
 
 #endif

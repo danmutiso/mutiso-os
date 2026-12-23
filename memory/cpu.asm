@@ -11,6 +11,7 @@ global cpu_read_cr2
 global cpu_save_interrupt_state
 global cpu_restore_interrupt_state
 global cpu_read_msr
+global cpu_write_msr
 
 cpu_cpuid:
     push ebp
@@ -130,5 +131,32 @@ cpu_read_msr:
 
     pop esi
     pop ebx
+    pop ebp
+    ret
+
+; void cpu_write_msr(uint32_t msr, uint32_t low, uint32_t high)
+;
+; Write a 64-bit value to a Model-Specific Register.
+; ECX = MSR index
+; EDX:EAX = value to write
+;
+; The caller must verify that the requested MSR is supported.
+
+cpu_write_msr:
+    push ebp
+    mov ebp, esp
+
+    ; MSR index.
+    mov ecx, [ebp + 8]
+
+    ; Lower 32 bits.
+    mov eax, [ebp + 12]
+
+    ; Upper 32 bits.
+    mov edx, [ebp + 16]
+
+    ; Write the MSR.
+    wrmsr
+
     pop ebp
     ret
