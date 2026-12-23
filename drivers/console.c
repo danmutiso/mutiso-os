@@ -215,7 +215,7 @@ static void console_move_right_unlocked(void)
  */
 static void console_render_cell_unlocked(uint32_t column, uint32_t row)
 {
-    if (!console_ready || terminal_buffer == 0)
+    if (!console_ready || terminal_buffer == 0 || terminal_columns == 0 || terminal_rows == 0)
         return;
 
     if (column >= terminal_columns || row >= terminal_rows)
