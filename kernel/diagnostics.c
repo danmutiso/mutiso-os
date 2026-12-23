@@ -1700,23 +1700,41 @@ void diagnostics_cpu_memory_types(void)
          * The PCI decoder does not discover BAR sizes.
          */
         if (bar0_valid) {
-            diagnostics_bar_overlap(
-                "(GPU) checking BAR0 (known size: 16 MiB)",
-                bar0.base,
-                16ULL * 1024ULL * 1024ULL,
-                range_base,
-                range_end
-            );
+
+            if (bar0.base == 0xEB000000ULL) {
+
+                diagnostics_bar_overlap(
+                    "(GPU) checking BAR0 (known size: 16 MiB)",
+                    bar0.base,
+                    16ULL * 1024ULL * 1024ULL,
+                    range_base,
+                    range_end
+                );
+
+            } else {
+                log_warning(
+                    "(GPU) BAR0 base differs from the observed X280 configuration; skipping size-based comparison"
+                );
+            }
         }
 
         if (bar2_valid) {
-            diagnostics_bar_overlap(
-                "(GPU) checking BAR2 (known size: 256 MiB)",
-                bar2.base,
-                256ULL * 1024ULL * 1024ULL,
-                range_base,
-                range_end
-            );
+
+            if (bar2.base == 0xA0000000ULL) {
+
+                diagnostics_bar_overlap(
+                    "(GPU) checking BAR2 (known size: 256 MiB)",
+                    bar2.base,
+                    256ULL * 1024ULL * 1024ULL,
+                    range_base,
+                    range_end
+                );
+
+            } else {
+                log_warning(
+                    "(GPU) BAR2 base differs from the observed X280 configuration; skipping size-based comparison"
+                );
+            }
         }
     }
 
