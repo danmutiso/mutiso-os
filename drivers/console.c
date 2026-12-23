@@ -432,34 +432,39 @@ void console_write_colored(
     irq_restore(flags);
 }
 
-void console_clear(void) {
+void console_clear(void)
+{
     uint32_t flags = irq_save();
 
     if (console_ready) {
-        if (console_ready) {
-            if (terminal_buffer != 0) {
-                uint32_t cell_count =
-                    terminal_columns * terminal_rows;
+        if (terminal_buffer != 0) {
+            uint32_t cell_count =
+                terminal_columns * terminal_rows;
 
-                for (uint32_t i = 0; i < cell_count; i++) {
-                    terminal_buffer[i].character = ' ';
-                    terminal_buffer[i].red = text_red;
-                    terminal_buffer[i].green = text_green;
-                    terminal_buffer[i].blue = text_blue;
-                }
+            for (uint32_t i = 0; i < cell_count; i++) {
+                terminal_buffer[i].character = ' ';
+                terminal_buffer[i].red = text_red;
+                terminal_buffer[i].green = text_green;
+                terminal_buffer[i].blue = text_blue;
             }
-
-            framebuffer_fill_rect(
-                console_x,
-                console_y,
-                console_width,
-                console_height,
-                0, 0, 0
-            );
-
-            cursor_x = 0;
-            cursor_y = 0;
         }
+
+        framebuffer_fill_rect(
+            console_x,
+            console_y,
+            console_width,
+            console_height,
+            0, 0, 0
+        );
+
+        cursor_x = 0;
+        cursor_y = 0;
+
+        input_rendered_length = 0;
+        input_rendered_cursor = 0;
+
+        /* Restore the cursor if it was visible. */
+        console_draw_cursor_unlocked();
     }
 
     irq_restore(flags);
