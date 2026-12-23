@@ -58,9 +58,22 @@ static void draw_terminal_header(void) {
  * This stage only reads PCI configuration space.
  * No GPU registers are modified.
  */
-static void pci_detect_intel_gpu(void) {
+/*
+ * Discover the Intel UHD Graphics 620.
+ *
+ * This stage only reads PCI configuration space.
+ * No GPU registers are modified.
+ *
+ * Returns:
+ *  0 on successful discovery.
+ * -1 if discovery fails.
+ */
+static int pci_detect_intel_gpu(pci_device_t *gpu) {
 
-    pci_device_t gpu;
+    if (gpu == 0) {
+        log_error("(PCI) invalid GPU descriptor");
+        return -1;
+    }
 
     static const char *bar_labels[PCI_BAR_COUNT] = {
         "(PCI) BAR0 base: ",
@@ -76,23 +89,23 @@ static void pci_detect_intel_gpu(void) {
     if (pci_find_device(
             0x8086u,
             0x5917u,
-            &gpu
+            gpu
         ) != 0) {
 
         log_warning("(PCI) Intel UHD Graphics 620 not found");
-        return;
+        return -1;
     }
 
     log_info("(PCI) Intel GPU detected");
 
-    log_hex32("(PCI) vendor ID: ", gpu.vendor_id);
-    log_hex32("(PCI) device ID: ", gpu.device_id);
+    log_hex32("(PCI) vendor ID: ", gpu->vendor_id);
+    log_hex32("(PCI) device ID: ", gpu->device_id);
 
-    log_u32("(PCI) bus: ", gpu.bus);
-    log_u32("(PCI) device: ", gpu.device);
-    log_u32("(PCI) function: ", gpu.function);
+    log_u32("(PCI) bus: ", gpu->bus);
+    log_u32("(PCI) device: ", gpu->device);
+    log_u32("(PCI) function: ", gpu->function);
 
-    log_hex32("(PCI) header type: ", gpu.header_type);
+    log_hex32("(PCI) header type: ", gpu->header_type);
 
     /*
      * Read and decode the six standard BAR slots.
@@ -101,7 +114,7 @@ static void pci_detect_intel_gpu(void) {
 
         pci_bar_t bar;
 
-        if (pci_read_bar(&gpu, i, &bar) != 0) {
+        if (pci_read_bar(gpu, i, &bar) != 0) {
             continue;
         }
 
@@ -112,15 +125,10 @@ static void pci_detect_intel_gpu(void) {
         log_hex64(bar_labels[i], bar.base);
 
         if (bar.is_io) {
-
             log_info("(PCI) BAR type: I/O space");
-
         } else if (bar.is_64bit) {
-
             log_info("(PCI) BAR type: 64-bit memory");
-
         } else {
-
             log_info("(PCI) BAR type: 32-bit memory");
         }
 
@@ -137,6 +145,8 @@ static void pci_detect_intel_gpu(void) {
     }
 
     log_info("(PCI) Intel GPU discovery completed");
+
+    return 0;
 }
 
     /*
