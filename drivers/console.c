@@ -45,6 +45,9 @@ static uint32_t input_rendered_length = 0;
 static uint32_t input_rendered_cursor = 0;
 
 static void console_render_cell_unlocked(uint32_t column, uint32_t row);
+static void console_draw_cursor_unlocked(void);
+
+static uint8_t cursor_visible = 0;
 
 /* Save CPU flags and disable interrupts */
 static inline uint32_t irq_save(void) {
@@ -232,6 +235,31 @@ static void console_render_cell_unlocked(uint32_t column, uint32_t row)
         cell->red,
         cell->green,
         cell->blue
+    );
+}
+
+/*
+ * Draw the cursor as a display-only overlay.
+ */
+static void console_draw_cursor_unlocked(void)
+{
+    if (!console_ready || !cursor_visible)
+        return;
+
+    uint32_t column = cursor_x / FONT_WIDTH;
+    uint32_t row = cursor_y / FONT_HEIGHT;
+
+    if (column >= terminal_columns || row >= terminal_rows)
+        return;
+
+    framebuffer_fill_rect(
+        console_x + cursor_x,
+        console_y + cursor_y + FONT_HEIGHT - 2,
+        FONT_WIDTH,
+        2,
+        80,
+        180,
+        120
     );
 }
 
