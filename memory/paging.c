@@ -16,6 +16,9 @@ static uint32_t *page_directory;
 static int pse_supported;
 static int paging_active;
 
+/* Configure the framebuffer PAT entry before mapping it. */
+static int paging_configure_framebuffer_pat(void);
+
 /*
  * Track mappings created through the MMIO interface.
  * Physical device memory is never owned by the PMM.
